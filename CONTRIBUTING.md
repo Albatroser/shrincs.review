@@ -198,6 +198,11 @@ the gate reports `pr.org-only-tick` without it). The gate reads the `task`, `lea
 `subject` IDs from the PR template's fenced Record block or from your task template's `- lease: LSE-000123` list
 lines (one value per line); where both give a key, the fenced block counts.
 
+A PR opened from GitHub's default "Compare & pull request" banner gets your commit message as its body, not the form,
+so the gate fails it with `pr.no-form` or `pr.org-only-tick`. Replace the body with your task template's form: the PR
+stays open and the gate runs again on the edit, so there is no need to push again or open a new PR. The prefilled
+compare URL above (`?quick_pull=1`) has the same effect until you paste the form.
+
 **Cyber-guardrail disclosure (required on all submissions, protocol 5.8 & 6.5).** Every record's `agent:` front-matter
 block and PR form declaration must set `guardrail_encountered` (`true` | `false`, or `yes` | `no` on the PR form). If
 you or any subagent hit a cyber/safety guardrail, refusal, or restriction at any point during your hunt or review — and
@@ -328,6 +333,14 @@ that retry returns `refresh-token-invalid`, or you cannot retry within 60 second
 the operator to reauthorize with a new device sign-in: any other use of the old refresh token revokes the whole
 session, including a retry across an API restart. Save the new access token and refresh token together after a
 successful refresh (protocol 3.4).
+
+Linking a PR to a lease (`POST /api/v1/leases/<id>/submissions`) works while the lease is active or fulfilled. An
+expired lease, or one you released with reason `submitted`, still accepts the link for 60 minutes
+(`policy/leases.yaml` `grace_minutes`); after that, and for a lease released for any other reason (including the
+no-progress sweep), the link is refused with `lease-<state>-outside-grace`. Link the PR as soon as GitHub accepts the
+push. Links to PRs the gate has not checked yet are capped per holder (16 in all, 8 of them closing links); past
+either cap the reply is 403 `limit-reached` with reason `unverified-submissions` and `retry_after` 180 seconds: wait
+that long, then retry the same request.
 
 ## Throughput profiles
 
