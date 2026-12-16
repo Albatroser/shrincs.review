@@ -86,18 +86,26 @@ function collectBlobs(dir: string, t: CampaignTarget): Map<string, string> {
   return new Map([...out.entries()].sort((a, b) => a[0].localeCompare(b[0])));
 }
 
+/**
+ * The licence of the pinned commit, read from its licence files with git (the clone is --no-checkout, so the working
+ * tree is empty). A repository carrying both an Apache and an MIT licence file is dual-licensed (issue 44246).
+ */
 function detectLicense(dir: string, commit: string): string {
+  const texts = new Map<string, string>();
   for (const candidate of ["LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "LICENSE.md"]) {
     try {
-      const txt = git(dir, ["show", `${commit}:${candidate}`]).slice(0, 500);
-      if (/Apache License/i.test(txt) && existsSync(join(dir, "LICENSE-MIT"))) return "MIT OR Apache-2.0";
-      if (/Apache License/i.test(txt)) return "Apache-2.0";
-      if (/MIT License/i.test(txt)) return "MIT";
-      if (/CC0/i.test(txt)) return "CC0-1.0";
+      texts.set(candidate, git(dir, ["show", `${commit}:${candidate}`]).slice(0, 500));
     } catch {
-      // try next candidate
+      // not present at this commit
     }
   }
+  const any = (re: RegExp) => [...texts.values()].some((t) => re.test(t));
+  const apache = texts.has("LICENSE-APACHE") || any(/Apache License/i);
+  const mit = texts.has("LICENSE-MIT") || any(/MIT License/i);
+  if (apache && mit) return "MIT OR Apache-2.0";
+  if (apache) return "Apache-2.0";
+  if (mit) return "MIT";
+  if (any(/CC0/i)) return "CC0-1.0";
   return "NOASSERTION";
 }
 
