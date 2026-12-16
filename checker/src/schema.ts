@@ -61,7 +61,7 @@ const SAFE_PIN_PATH: V = (v, c, f) => {
   line(v, c, f);
   maxLen(256)(v, c, f);
   if (typeof v === "string" && (v.startsWith("/") || v.includes("\\") || v.split("/").includes("..") || v.includes("<<<"))) {
-    c.out.push(err(c.path, `${f}.path`, `${f} must be a single-line relative repository path without traversal or envelope markers`));
+    c.out.push(err(c.path, "schema.path", `${f}: must be a single-line relative repository path without traversal or envelope markers`));
   }
 };
 

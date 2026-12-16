@@ -76,6 +76,15 @@ describe("common front matter (§11.2)", () => {
     expect(rules("spec-section", "graph/spec/SPC-a.md", d)).toContain("schema.required");
     expect(rules("concept", "graph/concepts/CON-a.md", { ...conRec("a").data, pins: [{ pin: "PIN-R0-bip", path: "x" }] })).toContain("schema.required");
   });
+
+  it("reports an unsafe pin path under the stable rule code schema.path (issue 44239)", () => {
+    for (const path of ["../x.md", "/etc/x", "a\\b", "a<<<b"]) {
+      const issues = validateRecord("concept", rec("graph/concepts/CON-a.md", { ...conRec("a").data, baseline: "R0", pins: [{ pin: "PIN-R0-bip", path }] }));
+      const bad = issues.filter((i) => i.level === "error" && i.message.includes("relative repository path"));
+      expect(bad.map((i) => i.rule), path).toEqual(["schema.path"]);
+      expect(bad[0]!.message).toMatch(/^pins\[0\]\.path: must be/);
+    }
+  });
 });
 
 describe("finding schema", () => {

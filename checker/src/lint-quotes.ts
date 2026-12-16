@@ -54,15 +54,17 @@ const STATED_PREFIX = /Licensed as stated in that document:/gi;
 const STATED_MAX = 512;
 
 /**
- * Same result as `/Licensed as stated in that document:\s*`?([^`.]+?)`?\s*(?:\.|$)/i`, in linear time. That regex
- * backtracks cubically on long runs of spaces, and contributor text reaches it through the MCP `validate_draft` tool.
+ * The value after "Licensed as stated in that document:", up to a backtick or a sentence-ending full stop. Scanned by
+ * hand, in linear time: a regex here backtracks cubically on long runs of spaces, and contributor text reaches it
+ * through the MCP `validate_draft` tool.
  */
 export function statedLicense(attr: string): string | undefined {
   STATED_PREFIX.lastIndex = 0;
   for (let m = STATED_PREFIX.exec(attr); m; m = STATED_PREFIX.exec(attr)) {
     let rest = attr.slice(STATED_PREFIX.lastIndex, STATED_PREFIX.lastIndex + STATED_MAX).trimStart();
     if (rest.startsWith("`")) rest = rest.slice(1);
-    const end = rest.search(/[`.]/);
+    // A full stop ends the value only at the end of a sentence, so "CC0-1.0 OR MIT" keeps its version number.
+    const end = rest.search(/`|\.(?=\s|$)/);
     const value = end < 0 ? rest : rest.slice(0, end);
     const after = end < 0 ? "" : rest.slice(end);
     if (value && /^`?\s*(?:\.|$)/.test(after)) return value.trim();
