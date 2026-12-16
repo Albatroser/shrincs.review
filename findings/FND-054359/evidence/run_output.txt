@@ -1,0 +1,11 @@
+Window                                                    Blks    @600s    @150s     @60s  Ratio
+GetPruneRange retention (MIN_BLOCKS_TO_KEEP)               288   48.00h   12.00h    4.80h  4.00x
+pruneblockchain RPC floor (MIN_BLOCKS_TO_KEEP)             288   48.00h   12.00h    4.80h  4.00x
+fTooFarAhead height margin (MIN_BLOCKS_TO_KEEP)            288   48.00h   12.00h    4.80h  4.00x
+NODE_NETWORK_LIMITED fetch cap (MIN_BLOCKS - 2)            286   47.67h   11.92h    4.77h  4.00x
+NODE_NETWORK_LIMITED serve cap (MIN_BLOCKS + 2)            290   48.33h   12.08h    4.83h  4.00x
+NODE_NETWORK_LIMITED peer conn (ALLOW_CONN_BLOCKS)         144   24.00h    6.00h    2.40h  4.00x
+Startup / verifychain check depth (DEFAULT_CHECKBLOCKS)      6    1.00h    0.25h    0.10h  4.00x
+GETBLOCKS nPrunedBlocksLikelyToHave (288 - 3600/S)         264   47.00h   11.00h    3.80h  4.27x
+OFFLINE_6H_BOUNDARY PASS: depth@600s=36 (<144 allow), depth@150s=144 (>=144 reject NODE_NETWORK_LIMITED)
+ALL_CHECKS_PASSED

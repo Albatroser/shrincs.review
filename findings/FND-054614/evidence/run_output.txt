@@ -1,0 +1,18 @@
+[PASS] main e33b4a62 & full 8d3798fe (zeros 4): H_grind preimage length == 112 bytes
+[PASS] main e33b4a62 & full 8d3798fe (zeros 4): out-of-range ctr=65578 wraps to 42 with identical tweak/msg/Th=cd66a7278c858abee95aba4bf6ae9fe5
+[PASS] main e33b4a62 & full 8d3798fe (zeros 4): out-of-range ctr=131114 wraps to 42 with identical tweak/msg/Th=cd66a7278c858abee95aba4bf6ae9fe5
+[PASS] main e33b4a62 & full 8d3798fe (zeros 4): out-of-range ctr=4294967338 wraps to 42 with identical tweak/msg/Th=cd66a7278c858abee95aba4bf6ae9fe5
+[PASS] main e33b4a62 & full 8d3798fe (zeros 4): out-of-range ctr=281474977169450 wraps to 42 with identical tweak/msg/Th=cd66a7278c858abee95aba4bf6ae9fe5
+[PASS] hgrind-padding db679c57 (zeros 8): H_grind preimage length == 116 bytes
+[PASS] hgrind-padding db679c57 (zeros 8): out-of-range ctr=65578 wraps to 42 with identical tweak/msg/Th=e325e53260b37d3466eb5076eaebcc4f
+[PASS] hgrind-padding db679c57 (zeros 8): out-of-range ctr=131114 wraps to 42 with identical tweak/msg/Th=e325e53260b37d3466eb5076eaebcc4f
+[PASS] hgrind-padding db679c57 (zeros 8): out-of-range ctr=4294967338 wraps to 42 with identical tweak/msg/Th=e325e53260b37d3466eb5076eaebcc4f
+[PASS] hgrind-padding db679c57 (zeros 8): out-of-range ctr=281474977169450 wraps to 42 with identical tweak/msg/Th=e325e53260b37d3466eb5076eaebcc4f
+[PASS] BIP to_bytes(x, 2) rejects ctr=65536 (outside [0, 2^16))
+[PASS] BIP to_bytes(x, 2) rejects ctr=65578 (outside [0, 2^16))
+[PASS] BIP to_bytes(x, 2) rejects ctr=4294967338 (outside [0, 2^16))
+[PASS] SCHECK rejects same-message wrapped counter (m == m0) despite identical Th output, so no trivial Adv=1 forgery
+[PASS] For any distinct m1 != m0, SCHECK evaluates ctr = c0 + 2^16 to the exact same Th digest as c0 (without guarding ctr < 2^16)
+[PASS] Guard (ctr < cap) in SCHECK immediately rejects ctr = c0 + 2^16 before calling enc
+
+ALL 16/16 CHECKS PASSED.

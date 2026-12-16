@@ -1,0 +1,12 @@
+[PASS] SHRINCS on-disk record length == 44 bytes (40B body + 4B CRC32)
+[PASS] SHRIMPS on-disk record length == 36 bytes (32B body + 4B CRC32)
+[PASS] Both records fit inside one minimum 512B FAT32 cluster (44B, 36B << 512B)
+[PASS] Pre-sign reloadCounter reads durable counter q = 5
+[PASS] Before power loss, in-memory inode reflects q = 6 and Sign emits WOTS+C signature at leaf q = 5
+[PASS] Reboot drops kernel flock(2) cleanly; AdvisoryLockIO.Open succeeds without fail-closed lockout
+[PASS] After reboot, CRC32 and cached roots verify cleanly on the old cluster, silently reverting counter from 6 -> 5
+[PASS] Next StatefulKey.Sign(msg2) reuses one-time WOTS+C leaf q = 5 on a distinct message
+[PASS] Fix verified: syncing renamed destination inode persists q = 6 across power loss
+[PASS] SHRIMPS 36-byte state record also silently reverts DeviceCounter 11 -> 10 with valid CRC32 & combinedRoot
+
+ALL 10/10 CHECKS PASSED (commit da711b11f03c4af0d610996f89848e9e15770b73, 5 pinned blobs).

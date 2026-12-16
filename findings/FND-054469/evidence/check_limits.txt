@@ -1,0 +1,9 @@
+rows total: 152
+accepted 0xc2 rows: 25
+accepted 0xc4 rows: 19
+0xc2 max accepting script bytes (size, row): (6005, 88)
+0xc4 max accepting script bytes (size, row): (272, 125)
+0xc2 max any script bytes (size, row): (6006, 89)
+0xc4 max any script bytes (size, row): (272, 125)
+rows with script > 10,000 bytes: []
+rows with > 201 non-push opcodes: []

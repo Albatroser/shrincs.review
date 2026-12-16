@@ -1,0 +1,7 @@
+rows=152 ecc_true=49
+rows_with_an_empty_final_witness_item=1
+ecc_true_rows_with_an_empty_final_witness_item=0
+empty_final row_zero_based=150 comment='empty control block' ecc=False witness_item_sizes=[[1048, 51, 0]]
+three_items_empty_final: pinned=False without_empty_guard=empty read without_size_guard=empty read
+two_empty_items: pinned=False without_empty_guard=False without_size_guard=empty read
+ecc_true_results_without_empty_guard=['True']

@@ -1,0 +1,242 @@
+file p2mr_script_vectors.json: 152 rows
+row  lines      class                   byte  parts (verifies under its own byte / OTHER hash types / none)      expected error | comment
+  0  2-9        0xc2 key 0x01           0x01  SHRINCS:own                                               null | SHRINCS, stateful
+  1  10-17      0xc2 key 0x01           0x01  SHRINCS:own                                               null | SHRINCS, stateful, balanced tree
+  2  18-25      0xc2 key 0x01           0x01  SHRINCS:own                                               null | SHRINCS, stateless
+  3  26-33      0xc2 key 0x01           0x02  SHRINCS:own                                               null | SHRINCS, SIGHASH_NONE
+  4  34-41      0xc2 key 0x01           0x83  SHRINCS:own                                               null | SHRINCS, SIGHASH_SINGLE|ANYONECANPAY
+  5  42-49      0xc2 key 0x01           0x01  SHRINCS:own                                               null | SHRINCS, with an annex
+  6  50-57      0xc2 key 0x01           0x01  SHRINCS:none                                              Invalid SHRINCS signature | SHRINCS, signature of another message
+  7  58-65      0xc2 key 0x01           0x01  SHRINCS:none                                              Invalid SHRINCS signature | SHRINCS, signature changed
+  8  66-73      0xc2 key 0x01           0x01  SHRINCS:none                                              Invalid SHRINCS signature | SHRINCS, signature of another key
+  9  74-81      0xc2 key 0x01           0x01  SHRINCS:none                                              Invalid SHRINCS signature | SHRINCS, signed as for a hybrid key
+ 10  82-89      0xc2 key 0x01           0x01  SHRINCS:none                                              Invalid SHRINCS signature | SHRINCS, signed as for BIP 342
+ 11  90-97      0xc2 key 0x01           0x02  SHRINCS:OTHER 0x01                                        Invalid SHRINCS signature | SHRINCS, other hash type than signed
+ 21  170-177    0xc2 key 0x01           0x01  SHRINCS:own                                               Script evaluated without error but finished with a false/empty top stack element | SHRINCS, valid signature, negated
+ 22  178-185    0xc2 key 0x01           0x01  SHRINCS:none                                              Invalid SHRINCS signature | SHRINCS, invalid signature, negated
+ 23  186-193    0xc2 key 0x03           0x01  P-521:own, SHRINCS:own                                    null | hybrid, stateful
+ 24  194-201    0xc2 key 0x03           0x01  P-521:own, SHRINCS:own                                    null | hybrid, stateless: the largest signature
+ 25  202-209    0xc2 key 0x03           0x01  P-521:none, SHRINCS:none                                  Invalid P-521 Schnorr signature | hybrid, P-521 signature changed
+ 26  210-217    0xc2 key 0x03           0x01  P-521:own, SHRINCS:none                                   Invalid SHRINCS signature | hybrid, SHRINCS signature changed
+ 27  218-225    0xc2 key 0x03           0x01  P-521:own, SHRINCS:none                                   Invalid SHRINCS signature | hybrid, SHRINCS signature does not cover the P-521 one
+ 28  226-233    0xc2 key 0x03           0x01  P-521:own, SHRINCS:none                                   Invalid SHRINCS signature | hybrid, another valid P-521 signature in place
+ 29  234-241    0xc2 key 0x03           0x01  P-521:none, SHRINCS:none                                  Invalid P-521 Schnorr signature | hybrid, signatures in the other order
+ 33  266-273    0xc2 key 0x03           0x01  P-521:none, SHRINCS:none                                  Invalid P-521 Schnorr signature | hybrid, signed as for a SHRINCS key
+ 36  290-297    0xc2 key 0x07           0x01  secp256k1:own, P-521:own, SHRINCS:own                     null | hybrid secp256k1, stateful
+ 37  298-305    0xc2 key 0x07           0x01  secp256k1:own, P-521:own, SHRINCS:own                     null | hybrid secp256k1, stateless: the largest signature
+ 38  306-313    0xc2 key 0x07           0x02  secp256k1:own, P-521:own, SHRINCS:own                     null | hybrid secp256k1, SIGHASH_NONE
+ 39  314-321    0xc2 key 0x07           0x83  secp256k1:own, P-521:own, SHRINCS:own                     null | hybrid secp256k1, SIGHASH_SINGLE|ANYONECANPAY
+ 40  322-329    0xc2 key 0x07           0x01  secp256k1:none, P-521:none, SHRINCS:none                  Invalid secp256k1 Schnorr signature of a P2MR hybrid key | hybrid secp256k1, secp256k1 signature changed
+ 41  330-337    0xc2 key 0x07           0x01  secp256k1:own, P-521:none, SHRINCS:none                   Invalid P-521 Schnorr signature | hybrid secp256k1, P-521 signature changed
+ 42  338-345    0xc2 key 0x07           0x01  secp256k1:own, P-521:own, SHRINCS:none                    Invalid SHRINCS signature | hybrid secp256k1, SHRINCS signature changed
+ 43  346-353    0xc2 key 0x07           0x01  secp256k1:none, P-521:own, SHRINCS:own                    Invalid secp256k1 Schnorr signature of a P2MR hybrid key | hybrid secp256k1, secp256k1 signature of another key
+ 44  354-361    0xc2 key 0x07           0x01  secp256k1:own, P-521:none, SHRINCS:own                    Invalid P-521 Schnorr signature | hybrid secp256k1, P-521 signature of another key
+ 45  362-369    0xc2 key 0x07           0x01  secp256k1:own, P-521:own, SHRINCS:none                    Invalid SHRINCS signature | hybrid secp256k1, SHRINCS signature of another key
+ 46  370-377    0xc2 key 0x07           0x01  secp256k1:own, P-521:none, SHRINCS:own                    Invalid P-521 Schnorr signature | hybrid secp256k1, P-521 signature does not cover the secp256k1 one
+ 47  378-385    0xc2 key 0x07           0x01  secp256k1:own, P-521:own, SHRINCS:none                    Invalid SHRINCS signature | hybrid secp256k1, SHRINCS signature does not cover the secp256k1 one
+ 48  386-393    0xc2 key 0x07           0x01  secp256k1:own, P-521:own, SHRINCS:none                    Invalid SHRINCS signature | hybrid secp256k1, SHRINCS signature does not cover the P-521 one
+ 49  394-401    0xc2 key 0x07           0x01  secp256k1:own, P-521:none, SHRINCS:none                   Invalid P-521 Schnorr signature | hybrid secp256k1, another valid secp256k1 signature in place
+ 50  402-409    0xc2 key 0x07           0x01  secp256k1:own, P-521:own, SHRINCS:none                    Invalid SHRINCS signature | hybrid secp256k1, another valid P-521 signature in place
+ 51  410-417    0xc2 key 0x07           0x01  secp256k1:none, P-521:none, SHRINCS:none                  Invalid secp256k1 Schnorr signature of a P2MR hybrid key | hybrid secp256k1, secp256k1 and P-521 signatures swapped
+ 57  458-465    0xc2 key 0x07           0x01  secp256k1:none, P-521:none, SHRINCS:none                  Invalid secp256k1 Schnorr signature of a P2MR hybrid key | hybrid secp256k1, signed as for a 0x03 key
+ 58  466-473    0xc2 key 0x07           0x01  secp256k1:none, P-521:none, SHRINCS:none                  Invalid secp256k1 Schnorr signature of a P2MR hybrid key | hybrid secp256k1, signed as for BIP 342
+ 63  506-513    0xc2 key 0x07           0x01  secp256k1:none, P-521:own, SHRINCS:own                    Invalid secp256k1 Schnorr signature of a P2MR hybrid key | hybrid secp256k1, invalid secp256k1 key
+ 67  538-545    0xc2 key 0x07           0x01  secp256k1:own, P-521:own, SHRINCS:own                     null | 2 of 3, hybrid secp256k1 and hybrid
+ 67  538-545    0xc2 key 0x03           0x01  P-521:own, SHRINCS:own                                    null | 2 of 3, hybrid secp256k1 and hybrid
+ 68  546-553    0xc2 key 0x01           0x01  SHRINCS:own                                               null | 2 of 3, SHRINCS and hybrid secp256k1
+ 68  546-553    0xc2 key 0x07           0x01  secp256k1:own, P-521:own, SHRINCS:own                     null | 2 of 3, SHRINCS and hybrid secp256k1
+ 69  554-561    0xc2 key 0x01           0x01  SHRINCS:own                                               Invalid P-521 Schnorr signature | 2 of 3, hybrid secp256k1 signature for the hybrid key
+ 69  554-561    0xc2 key 0x03           0x01  P-521:none, SHRINCS:none                                  Invalid P-521 Schnorr signature | 2 of 3, hybrid secp256k1 signature for the hybrid key
+ 73  586-593    0xc2 key 0x01           0x01  SHRINCS:own                                               null | 2 of 3, SHRINCS and hybrid
+ 73  586-593    0xc2 key 0x03           0x01  P-521:own, SHRINCS:own                                    null | 2 of 3, SHRINCS and hybrid
+ 74  594-601    0xc2 key 0x01           0x01  SHRINCS:own                                               null | 2 of 3, two SHRINCS
+ 74  594-601    0xc2 key 0x01           0x01  SHRINCS:own                                               null | 2 of 3, two SHRINCS
+ 75  602-609    0xc2 key 0x01           0x01  SHRINCS:own                                               Script evaluated without error but finished with a false/empty top stack element | 2 of 3, one signature
+ 76  610-617    0xc2 key 0x01           0x01  SHRINCS:own                                               Script evaluated without error but finished with a false/empty top stack element | 2 of 3, three signatures
+ 76  610-617    0xc2 key 0x03           0x01  P-521:own, SHRINCS:own                                    Script evaluated without error but finished with a false/empty top stack element | 2 of 3, three signatures
+ 76  610-617    0xc2 key 0x01           0x01  SHRINCS:own                                               Script evaluated without error but finished with a false/empty top stack element | 2 of 3, three signatures
+ 77  618-625    0xc2 key 0x01           0x01  SHRINCS:none                                              Invalid SHRINCS signature | 2 of 3, signatures for the wrong keys
+ 91  730-737    0xc4 P-521              0x00  P-521:own                                                 null | P-521
+ 92  738-745    0xc4 P-521              0x01  P-521:own                                                 null | P-521, SIGHASH_ALL
+ 93  746-753    0xc4 P-521              0x82  P-521:own                                                 null | P-521, SIGHASH_NONE|ANYONECANPAY
+ 94  754-761    0xc4 P-521              0x00  P-521:own                                                 null | P-521, 2 of 2
+ 94  754-761    0xc4 P-521              0x00  P-521:own                                                 null | P-521, 2 of 2
+ 95  762-769    0xc4 P-521              0x00  P-521:none                                                Invalid P-521 Schnorr signature | P-521, 2 of 2, signatures swapped
+ 96  770-777    0xc4 P-521              0x00  P-521:none                                                Invalid P-521 Schnorr signature | P-521, signature changed
+ 97  778-785    0xc4 P-521              0x00  P-521:none                                                Invalid P-521 Schnorr signature | P-521, signature of another key
+ 98  786-793    0xc4 P-521              0x01  P-521:none                                                Invalid P-521 Schnorr signature | P-521, signed as for the PQC leaf version
+102  818-825    0xc4 P-521              0x00  P-521:none                                                Invalid P-521 Schnorr signature | P-521, signed as for a P-521+secp256k1 key
+104  834-841    0xc4 P-521+secp256k1    0x00  secp256k1:own, P-521:own                                  null | P-521+secp256k1
+105  842-849    0xc4 P-521+secp256k1    0x01  secp256k1:own, P-521:own                                  null | P-521+secp256k1, SIGHASH_ALL
+106  850-857    0xc4 P-521+secp256k1    0x83  secp256k1:own, P-521:own                                  null | P-521+secp256k1, SIGHASH_SINGLE|ANYONECANPAY
+107  858-865    0xc4 P-521+secp256k1    0x00  secp256k1:none, P-521:none                                Invalid secp256k1 Schnorr signature of a P2MR hybrid key | P-521+secp256k1, secp256k1 signature changed
+108  866-873    0xc4 P-521+secp256k1    0x00  secp256k1:own, P-521:none                                 Invalid P-521 Schnorr signature | P-521+secp256k1, P-521 signature changed
+109  874-881    0xc4 P-521+secp256k1    0x00  secp256k1:none, P-521:own                                 Invalid secp256k1 Schnorr signature of a P2MR hybrid key | P-521+secp256k1, secp256k1 signature of another key
+110  882-889    0xc4 P-521+secp256k1    0x00  secp256k1:own, P-521:none                                 Invalid P-521 Schnorr signature | P-521+secp256k1, P-521 signature of another key
+111  890-897    0xc4 P-521+secp256k1    0x00  secp256k1:own, P-521:none                                 Invalid P-521 Schnorr signature | P-521+secp256k1, P-521 signature does not cover the secp256k1 one
+112  898-905    0xc4 P-521+secp256k1    0x00  secp256k1:own, P-521:none                                 Invalid P-521 Schnorr signature | P-521+secp256k1, another valid secp256k1 signature in place
+113  906-913    0xc4 P-521+secp256k1    0x00  secp256k1:none, P-521:none                                Invalid secp256k1 Schnorr signature of a P2MR hybrid key | P-521+secp256k1, signatures swapped
+114  914-921    0xc4 P-521+secp256k1    0x00  secp256k1:none, P-521:none                                Invalid secp256k1 Schnorr signature of a P2MR hybrid key | P-521+secp256k1, signed with key_version 0
+115  922-929    0xc4 P-521+secp256k1    0x00  secp256k1:none, P-521:none                                Invalid secp256k1 Schnorr signature of a P2MR hybrid key | P-521+secp256k1, signed as for the PQC leaf version
+123  986-993    0xc4 P-521+secp256k1    0x00  secp256k1:none, P-521:own                                 Invalid secp256k1 Schnorr signature of a P2MR hybrid key | P-521+secp256k1, invalid secp256k1 key
+124  994-1001   0xc4 P-521+secp256k1    0x00  secp256k1:own, P-521:own                                  null | P-521+secp256k1, 2 of 3
+124  994-1001   0xc4 P-521              0x00  P-521:own                                                 null | P-521+secp256k1, 2 of 3
+125  1002-1009  0xc4 P-521+secp256k1    0x00  secp256k1:own, P-521:own                                  null | P-521+secp256k1, 2 of 3, two hybrid keys
+125  1002-1009  0xc4 P-521+secp256k1    0x01  secp256k1:own, P-521:own                                  null | P-521+secp256k1, 2 of 3, two hybrid keys
+126  1010-1017  0xc4 P-521+secp256k1    0x00  secp256k1:none, P-521:none                                Invalid secp256k1 Schnorr signature of a P2MR hybrid key | P-521+secp256k1, 2 of 3, signatures for the wrong keys
+
+parts that verify under another hash type than their trailing byte: 1
+  row 11 (lines 90-97) 0xc2 key 0x01: SHRINCS signed under 0x01, byte 0x02; expected Invalid SHRINCS signature | SHRINCS, other hash type than signed
+
+hash types of fully valid signature checks, by key class:
+  0xc2 key 0x01          checks  23; valid under: 0x01, 0x02, 0x83
+  0xc2 key 0x03          checks  12; valid under: 0x01
+  0xc2 key 0x07          checks  21; valid under: 0x01, 0x02, 0x83
+  0xc4 P-521             checks  11; valid under: 0x00, 0x01, 0x82
+  0xc4 P-521+secp256k1   checks  17; valid under: 0x00, 0x01, 0x83
+
+rows that fail on the hash-type byte before any part is checked:
+  row 12 (lines 98-105): Invalid Schnorr signature hash type | SHRINCS, no hash type
+  row 14 (lines 114-121): Invalid Schnorr signature hash type | SHRINCS, hash type 0
+  row 15 (lines 122-129): Invalid Schnorr signature hash type | SHRINCS, undefined hash type
+  row 34 (lines 274-281): Invalid Schnorr signature hash type | hybrid, no hash type
+  row 35 (lines 282-289): Invalid Schnorr signature hash type | hybrid, hash type 0
+  row 59 (lines 474-481): Invalid Schnorr signature hash type | hybrid secp256k1, no hash type
+  row 60 (lines 482-489): Invalid Schnorr signature hash type | hybrid secp256k1, hash type 0
+  row 99 (lines 794-801): Invalid Schnorr signature hash type | P-521, hash type 0
+  row 118 (lines 946-953): Invalid Schnorr signature hash type | P-521+secp256k1, hash type 0
+
+baseline, unmodified model: 152/152 rows give the expected consensus and standard results
+
+mutants (the validator builds the named parts' messages with a fixed hash type instead of the trailing byte):
+  caught by 16 rows | every leaf and key, all parts, message built with fixed SIGHASH_ALL (0x01)
+        first: 3 (26-33: SHRINCS, SIGHASH_NONE; consensus Invalid SHRINCS signature vs valid)
+               4 (34-41: SHRINCS, SIGHASH_SINGLE|ANYONECANPAY; consensus Invalid SHRINCS signature vs valid)
+               11 (90-97: SHRINCS, other hash type than signed; consensus valid vs Invalid SHRINCS signature)
+  caught by 37 rows | every leaf and key, all parts, message built with fixed SIGHASH_DEFAULT (0x00)
+        first: 0 (2-9: SHRINCS, stateful; consensus Invalid SHRINCS signature vs valid)
+               1 (10-17: SHRINCS, stateful, balanced tree; consensus Invalid SHRINCS signature vs valid)
+               2 (18-25: SHRINCS, stateless; consensus Invalid SHRINCS signature vs valid)
+  caught by 13 rows | every leaf and key, ECC parts only, message built with fixed SIGHASH_ALL (0x01)
+        first: 38 (306-313: hybrid secp256k1, SIGHASH_NONE; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               39 (314-321: hybrid secp256k1, SIGHASH_SINGLE|ANYONECANPAY; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               91 (730-737: P-521; consensus Invalid P-521 Schnorr signature vs valid)
+  caught by 27 rows | every leaf and key, ECC parts only, message built with fixed SIGHASH_DEFAULT (0x00)
+        first: 23 (186-193: hybrid, stateful; consensus Invalid P-521 Schnorr signature vs valid)
+               24 (194-201: hybrid, stateless: the largest signature; consensus Invalid P-521 Schnorr signature vs valid)
+               26 (210-217: hybrid, SHRINCS signature changed; consensus Invalid P-521 Schnorr signature vs Invalid SHRINCS signature)
+  caught by 16 rows | every leaf and key, first-checked part only, message built with fixed SIGHASH_ALL (0x01)
+        first: 3 (26-33: SHRINCS, SIGHASH_NONE; consensus Invalid SHRINCS signature vs valid)
+               4 (34-41: SHRINCS, SIGHASH_SINGLE|ANYONECANPAY; consensus Invalid SHRINCS signature vs valid)
+               11 (90-97: SHRINCS, other hash type than signed; consensus valid vs Invalid SHRINCS signature)
+  caught by 37 rows | every leaf and key, first-checked part only, message built with fixed SIGHASH_DEFAULT (0x00)
+        first: 0 (2-9: SHRINCS, stateful; consensus Invalid SHRINCS signature vs valid)
+               1 (10-17: SHRINCS, stateful, balanced tree; consensus Invalid SHRINCS signature vs valid)
+               2 (18-25: SHRINCS, stateless; consensus Invalid SHRINCS signature vs valid)
+  caught by  3 rows | 0xc2 key 0x01, all parts, message built with fixed SIGHASH_ALL (0x01)
+        first: 3 (26-33: SHRINCS, SIGHASH_NONE; consensus Invalid SHRINCS signature vs valid)
+               4 (34-41: SHRINCS, SIGHASH_SINGLE|ANYONECANPAY; consensus Invalid SHRINCS signature vs valid)
+               11 (90-97: SHRINCS, other hash type than signed; consensus valid vs Invalid SHRINCS signature)
+  caught by 13 rows | 0xc2 key 0x01, all parts, message built with fixed SIGHASH_DEFAULT (0x00)
+        first: 0 (2-9: SHRINCS, stateful; consensus Invalid SHRINCS signature vs valid)
+               1 (10-17: SHRINCS, stateful, balanced tree; consensus Invalid SHRINCS signature vs valid)
+               2 (18-25: SHRINCS, stateless; consensus Invalid SHRINCS signature vs valid)
+  NOT CAUGHT         | 0xc2 key 0x03, all parts, message built with fixed SIGHASH_ALL (0x01)
+  caught by  8 rows | 0xc2 key 0x03, all parts, message built with fixed SIGHASH_DEFAULT (0x00)
+        first: 23 (186-193: hybrid, stateful; consensus Invalid P-521 Schnorr signature vs valid)
+               24 (194-201: hybrid, stateless: the largest signature; consensus Invalid P-521 Schnorr signature vs valid)
+               26 (210-217: hybrid, SHRINCS signature changed; consensus Invalid P-521 Schnorr signature vs Invalid SHRINCS signature)
+  NOT CAUGHT         | 0xc2 key 0x03, ECC parts only, message built with fixed SIGHASH_ALL (0x01)
+  caught by  8 rows | 0xc2 key 0x03, ECC parts only, message built with fixed SIGHASH_DEFAULT (0x00)
+        first: 23 (186-193: hybrid, stateful; consensus Invalid P-521 Schnorr signature vs valid)
+               24 (194-201: hybrid, stateless: the largest signature; consensus Invalid P-521 Schnorr signature vs valid)
+               26 (210-217: hybrid, SHRINCS signature changed; consensus Invalid P-521 Schnorr signature vs Invalid SHRINCS signature)
+  NOT CAUGHT         | 0xc2 key 0x03, first-checked part only, message built with fixed SIGHASH_ALL (0x01)
+  caught by  8 rows | 0xc2 key 0x03, first-checked part only, message built with fixed SIGHASH_DEFAULT (0x00)
+        first: 23 (186-193: hybrid, stateful; consensus Invalid P-521 Schnorr signature vs valid)
+               24 (194-201: hybrid, stateless: the largest signature; consensus Invalid P-521 Schnorr signature vs valid)
+               26 (210-217: hybrid, SHRINCS signature changed; consensus Invalid P-521 Schnorr signature vs Invalid SHRINCS signature)
+  caught by  2 rows | 0xc2 key 0x07, all parts, message built with fixed SIGHASH_ALL (0x01)
+        first: 38 (306-313: hybrid secp256k1, SIGHASH_NONE; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               39 (314-321: hybrid secp256k1, SIGHASH_SINGLE|ANYONECANPAY; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+  caught by 15 rows | 0xc2 key 0x07, all parts, message built with fixed SIGHASH_DEFAULT (0x00)
+        first: 36 (290-297: hybrid secp256k1, stateful; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               37 (298-305: hybrid secp256k1, stateless: the largest signature; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               38 (306-313: hybrid secp256k1, SIGHASH_NONE; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+  caught by  2 rows | 0xc2 key 0x07, ECC parts only, message built with fixed SIGHASH_ALL (0x01)
+        first: 38 (306-313: hybrid secp256k1, SIGHASH_NONE; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               39 (314-321: hybrid secp256k1, SIGHASH_SINGLE|ANYONECANPAY; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+  caught by 15 rows | 0xc2 key 0x07, ECC parts only, message built with fixed SIGHASH_DEFAULT (0x00)
+        first: 36 (290-297: hybrid secp256k1, stateful; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               37 (298-305: hybrid secp256k1, stateless: the largest signature; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               38 (306-313: hybrid secp256k1, SIGHASH_NONE; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+  caught by  2 rows | 0xc2 key 0x07, first-checked part only, message built with fixed SIGHASH_ALL (0x01)
+        first: 38 (306-313: hybrid secp256k1, SIGHASH_NONE; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               39 (314-321: hybrid secp256k1, SIGHASH_SINGLE|ANYONECANPAY; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+  caught by 15 rows | 0xc2 key 0x07, first-checked part only, message built with fixed SIGHASH_DEFAULT (0x00)
+        first: 36 (290-297: hybrid secp256k1, stateful; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               37 (298-305: hybrid secp256k1, stateless: the largest signature; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               38 (306-313: hybrid secp256k1, SIGHASH_NONE; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+  caught by  4 rows | 0xc4 P-521, all parts, message built with fixed SIGHASH_ALL (0x01)
+        first: 91 (730-737: P-521; consensus Invalid P-521 Schnorr signature vs valid)
+               93 (746-753: P-521, SIGHASH_NONE|ANYONECANPAY; consensus Invalid P-521 Schnorr signature vs valid)
+               94 (754-761: P-521, 2 of 2; consensus Invalid P-521 Schnorr signature vs valid)
+  caught by  2 rows | 0xc4 P-521, all parts, message built with fixed SIGHASH_DEFAULT (0x00)
+        first: 92 (738-745: P-521, SIGHASH_ALL; consensus Invalid P-521 Schnorr signature vs valid)
+               93 (746-753: P-521, SIGHASH_NONE|ANYONECANPAY; consensus Invalid P-521 Schnorr signature vs valid)
+  caught by  4 rows | 0xc4 P-521, ECC parts only, message built with fixed SIGHASH_ALL (0x01)
+        first: 91 (730-737: P-521; consensus Invalid P-521 Schnorr signature vs valid)
+               93 (746-753: P-521, SIGHASH_NONE|ANYONECANPAY; consensus Invalid P-521 Schnorr signature vs valid)
+               94 (754-761: P-521, 2 of 2; consensus Invalid P-521 Schnorr signature vs valid)
+  caught by  2 rows | 0xc4 P-521, ECC parts only, message built with fixed SIGHASH_DEFAULT (0x00)
+        first: 92 (738-745: P-521, SIGHASH_ALL; consensus Invalid P-521 Schnorr signature vs valid)
+               93 (746-753: P-521, SIGHASH_NONE|ANYONECANPAY; consensus Invalid P-521 Schnorr signature vs valid)
+  caught by  4 rows | 0xc4 P-521, first-checked part only, message built with fixed SIGHASH_ALL (0x01)
+        first: 91 (730-737: P-521; consensus Invalid P-521 Schnorr signature vs valid)
+               93 (746-753: P-521, SIGHASH_NONE|ANYONECANPAY; consensus Invalid P-521 Schnorr signature vs valid)
+               94 (754-761: P-521, 2 of 2; consensus Invalid P-521 Schnorr signature vs valid)
+  caught by  2 rows | 0xc4 P-521, first-checked part only, message built with fixed SIGHASH_DEFAULT (0x00)
+        first: 92 (738-745: P-521, SIGHASH_ALL; consensus Invalid P-521 Schnorr signature vs valid)
+               93 (746-753: P-521, SIGHASH_NONE|ANYONECANPAY; consensus Invalid P-521 Schnorr signature vs valid)
+  caught by  8 rows | 0xc4 P-521+secp256k1, all parts, message built with fixed SIGHASH_ALL (0x01)
+        first: 104 (834-841: P-521+secp256k1; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               106 (850-857: P-521+secp256k1, SIGHASH_SINGLE|ANYONECANPAY; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               108 (866-873: P-521+secp256k1, P-521 signature changed; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs Invalid P-521 Schnorr signature)
+  caught by  3 rows | 0xc4 P-521+secp256k1, all parts, message built with fixed SIGHASH_DEFAULT (0x00)
+        first: 105 (842-849: P-521+secp256k1, SIGHASH_ALL; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               106 (850-857: P-521+secp256k1, SIGHASH_SINGLE|ANYONECANPAY; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               125 (1002-1009: P-521+secp256k1, 2 of 3, two hybrid keys; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+  caught by  8 rows | 0xc4 P-521+secp256k1, ECC parts only, message built with fixed SIGHASH_ALL (0x01)
+        first: 104 (834-841: P-521+secp256k1; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               106 (850-857: P-521+secp256k1, SIGHASH_SINGLE|ANYONECANPAY; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               108 (866-873: P-521+secp256k1, P-521 signature changed; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs Invalid P-521 Schnorr signature)
+  caught by  3 rows | 0xc4 P-521+secp256k1, ECC parts only, message built with fixed SIGHASH_DEFAULT (0x00)
+        first: 105 (842-849: P-521+secp256k1, SIGHASH_ALL; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               106 (850-857: P-521+secp256k1, SIGHASH_SINGLE|ANYONECANPAY; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               125 (1002-1009: P-521+secp256k1, 2 of 3, two hybrid keys; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+  caught by  8 rows | 0xc4 P-521+secp256k1, first-checked part only, message built with fixed SIGHASH_ALL (0x01)
+        first: 104 (834-841: P-521+secp256k1; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               106 (850-857: P-521+secp256k1, SIGHASH_SINGLE|ANYONECANPAY; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               108 (866-873: P-521+secp256k1, P-521 signature changed; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs Invalid P-521 Schnorr signature)
+  caught by  3 rows | 0xc4 P-521+secp256k1, first-checked part only, message built with fixed SIGHASH_DEFAULT (0x00)
+        first: 105 (842-849: P-521+secp256k1, SIGHASH_ALL; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               106 (850-857: P-521+secp256k1, SIGHASH_SINGLE|ANYONECANPAY; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+               125 (1002-1009: P-521+secp256k1, 2 of 3, two hybrid keys; consensus Invalid secp256k1 Schnorr signature of a P2MR hybrid key vs valid)
+
+derived rows: a valid SIGHASH_ALL row with its trailing byte changed from 0x01 to 0x02 (nothing re-signed):
+  0xc2 key 0x03          from row 23 (lines 186-193, "hybrid, stateful"): node model -> Invalid P-521 Schnorr signature
+      fixed SIGHASH_ALL, all parts                -> valid   (differs: the row would catch this mutant)
+      fixed SIGHASH_ALL, ECC parts only           -> Invalid SHRINCS signature   (differs: the row would catch this mutant)
+      fixed SIGHASH_ALL, first-checked part only  -> Invalid SHRINCS signature   (differs: the row would catch this mutant)
+  0xc2 key 0x07          from row 36 (lines 290-297, "hybrid secp256k1, stateful"): node model -> Invalid secp256k1 Schnorr signature of a P2MR hybrid key
+      fixed SIGHASH_ALL, all parts                -> valid   (differs: the row would catch this mutant)
+      fixed SIGHASH_ALL, ECC parts only           -> Invalid SHRINCS signature   (differs: the row would catch this mutant)
+      fixed SIGHASH_ALL, first-checked part only  -> Invalid P-521 Schnorr signature   (differs: the row would catch this mutant)
+  0xc4 P-521             from row 92 (lines 738-745, "P-521, SIGHASH_ALL"): node model -> Invalid P-521 Schnorr signature
+      fixed SIGHASH_ALL, all parts                -> valid   (differs: the row would catch this mutant)
+      fixed SIGHASH_ALL, ECC parts only           -> valid   (differs: the row would catch this mutant)
+      fixed SIGHASH_ALL, first-checked part only  -> valid   (differs: the row would catch this mutant)
+  0xc4 P-521+secp256k1   from row 105 (lines 842-849, "P-521+secp256k1, SIGHASH_ALL"): node model -> Invalid secp256k1 Schnorr signature of a P2MR hybrid key
+      fixed SIGHASH_ALL, all parts                -> valid   (differs: the row would catch this mutant)
+      fixed SIGHASH_ALL, ECC parts only           -> valid   (differs: the row would catch this mutant)
+      fixed SIGHASH_ALL, first-checked part only  -> Invalid P-521 Schnorr signature   (differs: the row would catch this mutant)

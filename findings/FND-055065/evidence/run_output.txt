@@ -1,0 +1,54 @@
+awk: mawk 1.3.4 20240123
+coqc: The Coq Proof Assistant, version 8.18.0
+89697c5605fc32b0b83742e4b003536222266159  proof/audit/check.sh
+f892433550476735600e45881ef055e6a5f79fbe  proof/audit/declarations.awk
+8a77898110875ca2c1dcafe24e03dc157942bff9  proof/audit/statement.sh
+14e98da0442752c4ace48abab552dc7e3e527c24  proof/audit/allowed.txt
+
+[control-1] Require Import Shrincs.internal.hidden.
+  sources compile: yes | scanner alone (gate 6 mode) exit 1 | whole audit exit 1
+  stderr: AUDIT FAIL (gate 6): ./spec.v:1: internal import in public definition: Require Import Shrincs.internal.hidden
+
+[control-2] Require Import -(notations) Shrincs.internal.hidden.
+  sources compile: yes | scanner alone (gate 6 mode) exit 1 | whole audit exit 1
+  stderr: AUDIT FAIL (gate 6): ./spec.v:1: internal import in public definition: Require Import -(notations) Shrincs.internal.hidden
+
+[control-3] Require Import (notations) Shrincs.internal.hidden.
+  sources compile: yes | scanner alone (gate 6 mode) exit 1 | whole audit exit 1
+  stderr: AUDIT FAIL (gate 6): ./spec.v:1: internal import in public definition: Require Import (notations) Shrincs.internal.hidden
+
+[case-A] Require Import -(notations)Shrincs.internal.hidden.
+  sources compile: yes | scanner alone (gate 6 mode) exit 0 | whole audit exit 0
+  stdout: gates 0-6 green
+
+[case-B] Require Import(notations)Shrincs.internal.hidden.
+  sources compile: yes | scanner alone (gate 6 mode) exit 0 | whole audit exit 0
+  stdout: gates 0-6 green
+
+[case-C] From Shrincs Require Import -(notations)internal.hidden.
+  sources compile: yes | scanner alone (gate 6 mode) exit 0 | whole audit exit 0
+  stdout: gates 0-6 green
+
+[case-D] Require Export(coercions)Shrincs.internal.hidden.
+  sources compile: yes | scanner alone (gate 6 mode) exit 0 | whole audit exit 0
+  stdout: gates 0-6 green
+
+[case-E] Require Import -(notations,coercions)Shrincs.internal.hidden.
+  sources compile: yes | scanner alone (gate 6 mode) exit 0 | whole audit exit 0
+  stdout: gates 0-6 green
+
+[case-F] From Shrincs Require Import(notations)internal.hidden.
+  sources compile: yes | scanner alone (gate 6 mode) exit 0 | whole audit exit 0
+  stdout: gates 0-6 green
+
+[control-4] Require Import Coq.Lists.List(map) Shrincs.internal.hidden.
+  sources compile: yes | scanner alone (gate 6 mode) exit 1 | whole audit exit 1
+  stderr: AUDIT FAIL (gate 6): ./spec.v:1: internal import in public definition: Require Import Coq.Lists.List(map) Shrincs.internal.hidden
+
+[case-G] Require Import Coq.Lists.List(map)Shrincs.internal.hidden.
+  sources compile: yes | scanner alone (gate 6 mode) exit 0 | whole audit exit 0
+  stdout: gates 0-6 green
+
+[no import] spec.v without the import line: coqc exit 1
+Error: The reference Shrincs.internal.hidden.secret was not found in the current environment. 
+

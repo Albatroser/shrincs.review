@@ -1,0 +1,58 @@
+=== case A
+check.sh exit status: 0
+gates 0-6 green (gate 7 block L173-179 removed for this run)
+TRUST SURFACE: headline
+--- audit/probe.out
+Closed under the global context
+--- audit/statement.out
+headline : forall (n : nat) (p q : n = n), n + 0 = n /\ p = q
+     : forall (n : nat) (p q : n = n), n + 0 = n /\ p = q
+=== case B
+check.sh exit status: 1
+AUDIT FAIL (gate 5): audit/statement.v does not compile -- the built theorem's statement has drifted from the reviewed copy
+--- audit/probe.out
+Closed under the global context
+--- audit/statement.out
+File "./audit/statement.v", line 3, characters 7-15:
+Error:
+The term "headline" has type "Weak" while it is expected to have type
+ "forall (n : nat) (p q : n = n), n + 0 = n /\ p = q"
+(cannot unify "n + 0 = n" and "forall p q : n = n, n + 0 = n /\ p = q").
+
+=== case C
+check.sh exit status: 0
+gates 0-6 green (gate 7 block L173-179 removed for this run)
+TRUST SURFACE: headline
+--- audit/probe.out
+Closed under the global context
+--- audit/statement.out
+headline : forall (n : nat) (p q : n = n), n + 0 = n /\ p = q
+     : forall (n : nat) (p q : n = n), n + 0 = n /\ p = q
+=== extra.v against case C
+headline
+     : Weak
+Closed under the global context
+Axioms:
+ProofIrrelevance.proof_irrelevance : forall (P : Prop) (p1 p2 : P), p1 = p2
+upgrade headline : forall (n : nat) (p q : n = n), n + 0 = n /\ p = q
+     : forall (n : nat) (p q : n = n), n + 0 = n /\ p = q
+=== variants.v against case C (last command is expected to fail)
+headline : forall (n : nat) (p q : n = n), n + 0 = n /\ p = q
+     : forall (n : nat) (p q : n = n), n + 0 = n /\ p = q
+headline : forall (n : nat) (p q : n = n), n + 0 = n /\ p = q
+     : forall (n : nat) (p q : n = n), n + 0 = n /\ p = q
+File "variants.v", line 6, characters 40-100:
+Error: Unable to unify "Weak" with
+ "forall (n : nat) (p q : n = n), n + 0 = n /\ p = q".
+
+coqc exit status: 1
+=== the same type comparison against case A
+coqc exit status: 0
+=== other head shapes, pinned statement.sh only
+statement.sh exit status: 0
+headline_and : (forall n : nat, n + 0 = n) /\ 1 = 1
+     : (forall n : nat, n + 0 = n) /\ 1 = 1
+headline_app : Unit 7 nil
+     : Unit 7 nil
+The Coq Proof Assistant, version 8.18.0
+mawk 1.3.4 20240123

@@ -1,0 +1,16 @@
+Command: python3 -I -S evidence/annex_coverage.py /work/scratch/bitcoin-dev
+Pinned commit: d8b78453361927175ce9c3c4465bd9294659f26a
+
+family_counts {'script': {'rows': 152, 'ecc': 49, 'annex': 1, 'ecc_annex': 0}, 'hybrid': {'rows': 8, 'ecc': 4, 'annex': 0, 'ecc_annex': 0}}
+total_rows 160
+annex_rows 1
+ANNEX family,index,comment,annex_bytes,ecc_flag,masked_leaf,helper = ('script', 5, 'SHRINCS, with an annex', 6, False, 194, False)
+vector_differences_for_exact_one_byte_model 0
+direct_case_results_current,exact_one_byte [(False, False), (True, True), (True, True), (True, True), (False, False), (False, False), (False, False)]
+direct_cases_distinguish_model False
+three_byte_annex_current True
+three_byte_annex_exact_one_byte False
+
+The seven direct cases are transcribed from src/test/p2mr_tests.cpp lines 294-308.
+The three-byte annex case replaces the direct test's one-byte annex with 50 01 02.
+No upstream or contributor code was executed; the checker is independent standard-library Python.

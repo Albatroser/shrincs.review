@@ -1,0 +1,17 @@
+rows: 152
+idx=20 leaf=0xc2 key=[PQC 0x01 49 B (known size)] sig=EMPTY ops=OP_ac OP_91 error=None comment='SHRINCS, empty signature, negated'
+idx=21 leaf=0xc2 key=[PQC 0x01 49 B (known size)] sig=742 B ops=OP_ac OP_91 error='Script evaluated without error but finished with a false/empty top stack element' comment='SHRINCS, valid signature, negated'
+idx=22 leaf=0xc2 key=[PQC 0x01 49 B (known size)] sig=758 B ops=OP_ac OP_91 error='Invalid SHRINCS signature' comment='SHRINCS, invalid signature, negated'
+idx=62 leaf=0xc2 key=[PQC 0x07 147 B (known size)] sig=EMPTY ops=OP_ac OP_91 error=None comment='hybrid secp256k1, empty signature, negated'
+idx=64 leaf=0xc2 key=[PQC 0x07 wrong size 146 B (want 147)] sig=EMPTY ops=OP_ac OP_91 error='Public key of a known type has the wrong size' comment='hybrid secp256k1 key that is too short, empty signature'
+idx=65 leaf=0xc2 key=[PQC 0x07 wrong size 148 B (want 147)] sig=EMPTY ops=OP_ac OP_91 error='Public key of a known type has the wrong size' comment='hybrid secp256k1 key that is too long, empty signature'
+idx=66 leaf=0xc2 key=[PQC 0x07 wrong size 148 B (want 147)] sig=5000 B ops=OP_ac OP_91 error='Public key of a known type has the wrong size' comment='hybrid secp256k1 key that is too long, signature'
+idx=81 leaf=0xc2 key=[PQC 0x01 wrong size 48 B (want 49)] sig=EMPTY ops=OP_ac OP_91 error='Public key of a known type has the wrong size' comment='SHRINCS key that is too short, empty signature'
+idx=82 leaf=0xc2 key=[PQC 0x01 wrong size 48 B (want 49)] sig=549 B ops=OP_ac OP_91 error='Public key of a known type has the wrong size' comment='SHRINCS key that is too short, signature'
+idx=83 leaf=0xc2 key=[PQC 0x03 wrong size 116 B (want 115)] sig=EMPTY ops=OP_ac OP_91 error='Public key of a known type has the wrong size' comment='hybrid key that is too long, empty signature'
+idx=84 leaf=0xc2 key=[no key push] sig=EMPTY ops=OP_00 OP_ac OP_91 error='Empty public key in tapscript' comment='empty key, empty signature'
+idx=122 leaf=0xc4 key=[ECC P-521+secp256k1 98 B (known size)] sig=EMPTY ops=OP_ac OP_91 error=None comment='P-521+secp256k1, empty signature, negated'
+idx=130 leaf=0xc4 key=[ECC P-521 66 B (known size)] sig=EMPTY ops=OP_ac OP_91 error=None comment='P-521, empty signature, negated'
+idx=134 leaf=0xc4 key=[no key push] sig=EMPTY ops=OP_00 OP_ac OP_91 error='Empty public key in tapscript' comment='empty key in the ECC leaf version'
+OP_NOT rows: 14
+rows with OP_NOT + valid-size known key + non-empty signature: [21, 22]
