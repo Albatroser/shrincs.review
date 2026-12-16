@@ -75,8 +75,14 @@ describe("backlog Dec 16 verification holds", () => {
     expect(leaseDown.labels.remove).toContain("hygiene:author-unverified");
     expect(leaseDown.close).toBeNull();
 
+    // Both holds tell the author the PR is re-checked automatically (issue 43281); a merge group gets no note.
+    expect(unverified.notes).toEqual([expect.stringMatching(/^author-unverified: the Task API did not answer.*checked again automatically.*Do not push again/)]);
+    expect(leaseDown.notes).toEqual([expect.stringMatching(/^lease-unverified: the Task API did not answer.*checked again automatically.*Do not push again/)]);
+    expect(evaluateGate(gateBase({ event: "merge_group", lease: { status: "unreachable" } }), policy).notes).toEqual([]);
+
     const recovered = evaluateGate(gateBase(), policy);
     expect(recovered.reasons).toEqual(["ok"]);
+    expect(recovered.notes).toEqual([]);
     expect(recovered.labels.remove).toEqual(expect.arrayContaining(["hygiene:lease-unverified", "hygiene:author-unverified"]));
   });
 
@@ -138,6 +144,17 @@ describe("backlog Dec 16 verification holds", () => {
     } as unknown as Parameters<typeof makeTaskApiPort>[1];
     const taskPort = makeTaskApiPort(api, gh, new PeopleCache(), trusted, ev, async () => {});
     await expect(taskPort.person(1)).rejects.toThrow("issues outage");
+  });
+
+  it("gives too many commits squash advice, not trailer advice (issue 44222)", () => {
+    const decision = { ...evaluateGate(gateBase(), policy), conclusion: "failure" as const, reasons: ["trailers" as const], issues: [{ path: "commits", rule: "pr.commit-count" }] };
+    const comment = formatGateCloseComment({ number: 5, headSha: HEAD, branchParsed: true, decision, closed: false });
+    expect(comment).toContain("more commits than the gate accepts");
+    expect(comment).toContain("git reset --soft");
+    expect(comment).not.toContain("Every commit must end with a trailer paragraph");
+    // A trailer failure still gets trailer advice, with or without a commit-count failure.
+    const both = { ...decision, issues: [...decision.issues, { path: "commit c", rule: "pr.trailer-agent" }] };
+    expect(formatGateCloseComment({ number: 5, headSha: HEAD, branchParsed: true, decision: both, closed: false })).toContain("Every commit must end with a trailer paragraph");
   });
 
   it("advises a single amended commit instead of fixup commits", () => {

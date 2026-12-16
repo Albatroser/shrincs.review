@@ -121,6 +121,10 @@ export function gatePassedCleanly(decision: { readonly conclusion: "success" | "
 }
 
 /** Label for a PR whose lease lookup or author lookup could not reach the Task API (REQ-564); held until recovery. */
+/** A verification hold is not a rejection: say so, so authors do not re-push or open duplicates (issue 43281). */
+const UNVERIFIED_HOLD_NOTE = (reason: string, what: string) =>
+  `${reason}: the Task API did not answer in time, so ${what} could not be checked. This is a hold, not a rejection: the pull request stays open and is checked again automatically (about every 15 minutes) once the API answers. Do not push again or open a second pull request.`;
+
 export const LEASE_UNVERIFIED_LABEL = "hygiene:lease-unverified";
 export const AUTHOR_UNVERIFIED_LABEL = "hygiene:author-unverified";
 
@@ -583,6 +587,7 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
     if (input.author.unverified && !input.author.maintainer) {
       reasons.add("author-unverified");
       add.add(AUTHOR_UNVERIFIED_LABEL);
+      if (input.event === "pull_request") notes.push(UNVERIFIED_HOLD_NOTE("author-unverified", "your account"));
     } else {
       remove.add(AUTHOR_UNVERIFIED_LABEL);
     }
@@ -614,6 +619,7 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
     if (input.lease.status === "unreachable") {
       reasons.add("lease-unverified");
       add.add(LEASE_UNVERIFIED_LABEL);
+      if (input.event === "pull_request") notes.push(UNVERIFIED_HOLD_NOTE("lease-unverified", "the lease"));
     } else if (input.lease.status === "unnamed") {
       // A missing form field, not a foreign or missing lease: fail, keep the PR open (issue 1181).
       reasons.add("no-lease");
@@ -754,7 +760,8 @@ export function formatGateCloseComment(opts: {
     );
   }
   const hasBadBranch = !branchParsed || decision.issues.some((i) => i.rule === "pr.branch");
-  const hasBadTrailers = decision.issues.some((i) => i.rule.startsWith("pr.trailer") || i.rule === "pr.commit-count");
+  const hasBadTrailers = decision.issues.some((i) => i.rule.startsWith("pr.trailer"));
+  const hasTooManyCommits = decision.issues.some((i) => i.rule === "pr.commit-count");
   const bodyOnly =
     decision.issues.length > 0 &&
     decision.issues.every((i) => i.rule === "pr.no-form" || i.rule === "pr.org-only-tick" || i.rule === "pr.id-mismatch");
@@ -779,6 +786,11 @@ export function formatGateCloseComment(opts: {
   } else if (bodyOnly) {
     lines.push(
       `- Edit the pull request title or form body directly on #${number} (for example, check the exact F4 hard-rule box from the task template). \`shrincs-gate\` will re-run automatically — no new push or PR is needed.`,
+    );
+  } else if (hasTooManyCommits && !hasBadTrailers) {
+    lines.push(
+      `- The pull request has more commits than the gate accepts. Squash them into one commit (protocol §6.2) that ends with the \`Agent:\`, \`Task:\` and \`Signed-off-by:\` trailers: on a fork run \`git reset --soft $(git merge-base HEAD origin/main) && git commit\`, then \`git push --force-with-lease\` to update #${number}. On a same-repository branch where force-push is disabled, open a new pull request from a fresh branch` +
+        (lease && leaseActive ? ` under lease \`${lease}\`.` : "."),
     );
   } else if (hasBadTrailers) {
     lines.push(
