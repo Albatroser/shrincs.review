@@ -101,7 +101,7 @@ const SEVERITY = ["informational", "low", "medium", "high", "critical"] as const
 const P = {
   limit: { type: "integer", description: `Page size (default ${PAGE_DEFAULT}, at most ${PAGE_MAX}).`, minimum: 1, maximum: PAGE_MAX } as Prop,
   cursor: { type: "string", description: "Opaque cursor from a previous page's next_cursor.", pattern: "^c[0-9]{1,6}$" } as Prop,
-  baseline: { type: "string", description: "Baseline ID, e.g. R1 (current) or R0.", pattern: BASELINE } as Prop,
+  baseline: { type: "string", description: "Baseline ID, e.g. R4 or R1 (the active one is in baseline/CURRENT and GET /api/v1/baseline).", pattern: BASELINE } as Prop,
   target: { type: "string", description: "A record or graph node ID (e.g. SPC-…, IMP-…, PIN-R1-bip-impl).", pattern: ID } as Prop,
   review_subject: { type: "string", description: "Independent first pass. Set to the same subject ID as target or id for the subject and its sources only. Omit for comparison after your own check.", pattern: ID } as Prop,
   state: { type: "string", description: "Derived state to filter on (e.g. in-review, accepted, open, null-result).", pattern: "^[a-z-]{1,40}$" } as Prop,
