@@ -9,7 +9,7 @@ use crate::{
         schema::is_lead_auto_id,
     },
     context::Ctx, db::{Args, number}, question_match::{QuestionMatchIndex, QuestionScope},
-    graveyard_mission::{enroll_graveyard_mission, is_misalignment_task, settle_misalignment_repo_deliverables}, js, linked_accounts::linked_account_not_counted,
+    graveyard_mission::{enroll_graveyard_mission, is_misalignment_task, settle_misalignment_repo_deliverables}, js, linked_accounts::linked_account_not_counted, links,
     people::{is_badge, is_conflicted, is_implementer_id, person_row, refresh_all_tiers}, settle::settle_ledger,
     util::{Category, Error, MIN, Ms, Object, Res, fail, format_id, iso, numbers, parse_id_number, parse_json, parse_json_or, strings},
     window::{Windowable, place_new_task, task_window, windowed, with_placement},
@@ -291,6 +291,8 @@ struct AnsweredDupCache {
     /// Task IDs already reflected in `by_kind` (including non-matching / non-task IDs so they are never re-queried).
     indexed: HashSet<String>,
     by_kind: HashMap<String, QuestionMatchIndex>,
+    /// For reads only: the content it was made with.
+    repo: Option<Arc<RepoContent>>,
 }
 
 /// A sourcing or misalignment task: many answers are expected, so it duplicates nothing.
@@ -328,8 +330,12 @@ pub fn answered_duplicate_index<'a>(
 ) -> Res<MappedMutexGuard<'a, HashMap<String, QuestionMatchIndex>>> {
     let key = answered_policy_key(ctx, strict_kinds);
     let mut cache = cache.0.lock();
-    if cache.policy_key != key || cache.indexed.iter().any(|id| !answered.contains(id)) {
-        *cache = AnsweredDupCache { policy_key: key, ..Default::default() };
+    // An import makes the writer's cache anew (`warm_answered_duplicates`). That of the reads starts over with new content, whose tasks
+    // can have another baseline, other targets or another title under the same ID.
+    let repo = if ctx.db.is_reader() { ctx.repo.clone() } else { None };
+    let same = match (&cache.repo, &repo) { (Some(a), Some(b)) => Arc::ptr_eq(a, b), (None, None) => true, _ => false };
+    if !same || cache.policy_key != key || cache.indexed.iter().any(|id| !answered.contains(id)) {
+        *cache = AnsweredDupCache { policy_key: key, repo, ..Default::default() };
     }
     let missing: Vec<String> = answered.iter().filter(|id| !cache.indexed.contains(*id)).cloned().collect();
     let by_kind = &mut cache.by_kind;
@@ -513,21 +519,36 @@ fn has_open_answer(ctx: &Ctx, task: &str) -> Res<bool> {
 }
 
 /// Tasks a merged deliverable answers, and tasks with an answer in an open pull request.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct AnsweredOrPending {
-    pub answered: IndexSet<String>,
-    pub pending: IndexSet<String>,
+    pub answered: Arc<IndexSet<String>>,
+    pub pending: Arc<IndexSet<String>>,
 }
 
 pub fn answered_or_pending_task_ids(ctx: &Ctx) -> Res<AnsweredOrPending> {
-    let mut out = AnsweredOrPending::default();
+    match links::kept(ctx)? { Some(kept) => Ok(kept), None => read_answered_or_pending(ctx) }
+}
+
+/// Whether a record on `main` answers this task: what the first part of `read_answered_or_pending` finds for all.
+pub fn repo_answers(ctx: &Ctx, task: &str) -> Res<bool> {
+    let Some(idx) = answer_index(ctx) else { return Ok(false) };
+    if idx.by_task.contains_key(task) {
+        return Ok(true);
+    }
+    let leases = if idx.by_lease.is_empty() { vec![] } else { ctx.db.all::<(String, i64)>("SELECT id, holder FROM leases WHERE task = ?", [task])? };
+    Ok(leases.iter().any(|(lease, holder)| idx.by_lease.get(lease).into_iter().flatten().any(|r| idx.lease_record_answers(r, task, *holder))))
+}
+
+/// `answered_or_pending_task_ids` from the tables.
+pub fn read_answered_or_pending(ctx: &Ctx) -> Res<AnsweredOrPending> {
+    let (mut answered, mut pending) = (IndexSet::new(), IndexSet::new());
     if let Some(idx) = answer_index(ctx) {
-        out.answered.extend(idx.by_task.keys().cloned());
+        answered.extend(idx.by_task.keys().cloned());
         if !idx.by_lease.is_empty() {
             let ids = js::stringify(&json!(idx.by_lease.keys().collect::<Vec<_>>()));
             for (lease, task, holder) in ctx.db.all::<(String, String, i64)>("SELECT id, task, holder FROM leases WHERE id IN (SELECT value FROM json_each(?))", [ids])? {
                 if idx.by_lease.get(&lease).into_iter().flatten().any(|r| idx.lease_record_answers(r, &task, holder)) {
-                    out.answered.insert(task);
+                    answered.insert(task);
                 }
             }
         }
@@ -541,9 +562,9 @@ pub fn answered_or_pending_task_ids(ctx: &Ctx) -> Res<AnsweredOrPending> {
     )?;
     let linked = ctx.db.all::<(String, String)>("SELECT DISTINCT l.task, p.state FROM prs p JOIN leases l ON l.id = p.lease WHERE p.state IN ('open', 'merged')", [])?;
     for (task, state) in submitted.into_iter().chain(linked) {
-        if state == "merged" { out.answered.insert(task) } else { out.pending.insert(task) };
+        if state == "merged" { answered.insert(task) } else { pending.insert(task) };
     }
-    Ok(out)
+    Ok(AnsweredOrPending { answered: answered.into(), pending: pending.into() })
 }
 
 /// The tasks that the content answers, for the public task list (`readCatalogWithheldSets`). Unlike `answered_or_pending_task_ids`,
@@ -600,8 +621,8 @@ pub fn withheld(ctx: &Ctx, t: &TaskRow, exclude_holder: Option<i64>) -> Res<Opti
 
 /// The same rule for every task at once.
 pub struct WithheldSets {
-    pub answered: IndexSet<String>,
-    pub in_review: IndexSet<String>,
+    pub answered: Arc<IndexSet<String>>,
+    pub in_review: Arc<IndexSet<String>>,
     /// Tasks with an active lease or a live reservation.
     pub held: IndexSet<String>,
     pub reserved: IndexSet<String>,
@@ -1165,6 +1186,7 @@ fn move_generated_task(ctx: &Ctx, t: &TaskRow, now: &str, by: &Change) -> Res {
     ] {
         ctx.db.run(sql, [&to, &t.id])?;
     }
+    links::forget(&ctx.app);
     append_audit(ctx, AuditInput {
         at: now.into(), actor: by.actor.into(), op: "task.reid", object: t.id.clone(), prior_state: Some(t.base_state.clone()), new_state: Some(t.base_state.clone()),
         request_id: by.request_id.into(), reason: Some("task-id-collision".into()),

@@ -31,7 +31,7 @@ use regex::Regex;
 use rusqlite::params;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
-use std::{collections::{HashMap, HashSet}, path::{Component, Path, PathBuf}, sync::{Arc, LazyLock}};
+use std::{cell::OnceCell, collections::{HashMap, HashSet}, path::{Component, Path, PathBuf}, sync::{Arc, LazyLock}};
 
 crate::row! {
     /// Stored lease, before projecting the agent JSON and related records for the public API.
@@ -383,9 +383,28 @@ pub struct EligibilityPreload {
     holder_any: HashSet<String>,
     badge_held: bool,
     clusters: Vec<Vec<i64>>,
+    /// Subjects the person reviewed, read when the first task asks.
+    reviewed: OnceCell<Vec<String>>,
+}
+
+/// Where in `repo.findings` the first one with an ID is.
+struct FindingAt(HashMap<String, usize>);
+impl FindingAt {
+    fn of(repo: &RepoContent) -> FindingAt {
+        FindingAt(repo.findings.iter().enumerate().rev().map(|(i, b)| (b.finding.id().to_owned(), i)).collect())
+    }
 }
 
 impl EligibilityPreload {
+    /// Whether the person reviewed `finding` or a round of it: `subject = finding OR subject LIKE 'finding#%'`.
+    fn reviewed(&self, ctx: &Ctx, person: i64, finding: &str) -> Res<bool> {
+        let all = match self.reviewed.get() {
+            Some(all) => all,
+            None => { let rows = ctx.db.all("SELECT subject FROM review_history WHERE reviewer = ?", [person])?; self.reviewed.get_or_init(|| rows) }
+        };
+        // LIKE ignores the case of ASCII letters, and an ID holds no wildcard.
+        Ok(all.iter().any(|s| s == finding || (s.len() > finding.len() && s.as_bytes()[finding.len()] == b'#' && s.as_bytes()[..finding.len()].eq_ignore_ascii_case(finding.as_bytes()))))
+    }
     /// Whether the person holds an active or fulfilled lease on the task.
     pub fn holds(&self, task: &str) -> bool {
         self.holder_active_or_fulfilled.contains(task)
@@ -400,7 +419,7 @@ pub fn preload_eligibility(ctx: &Ctx, person: i64) -> Res<EligibilityPreload> {
     let rows = ctx.db.all::<(String, String)>("SELECT task, state FROM leases WHERE holder = ?", [person])?;
     Ok(EligibilityPreload {
         holder_active_or_fulfilled: rows.iter().filter(|r| r.1 == "active" || r.1 == "fulfilled").map(|r| r.0.clone()).collect(),
-        holder_any: rows.into_iter().map(|r| r.0).collect(), badge_held: is_badge(ctx, person), clusters: clusters(ctx)?,
+        holder_any: rows.into_iter().map(|r| r.0).collect(), badge_held: is_badge(ctx, person), clusters: clusters(ctx)?, reviewed: OnceCell::new(),
     })
 }
 
@@ -476,10 +495,10 @@ pub fn ineligible(ctx: &Ctx, p: &PersonRow, t: &TaskRow, cap: &Capability, on_pr
     }
     // A second look or escalation needs independent reviewers: nobody who already reviewed this finding.
     if let Some(finding) = subject.strip_suffix("#second-look").or_else(|| subject.strip_suffix("#escalation")) {
-        let before = ctx.db.count("SELECT COUNT(*) AS n FROM review_history WHERE reviewer = ? AND (subject = ? OR subject LIKE ?)", params![p.id, finding, format!("{finding}#%")])?;
-        let in_repo = ctx.repo.as_ref().and_then(|r| r.findings.iter().find(|b| b.finding.id() == finding))
+        let before = pre.reviewed(ctx, p.id, finding)?;
+        let in_repo = ctx.repo.as_ref().and_then(|r| r.findings.get(*r.memo.get(|| FindingAt::of(r)).0.get(finding)?))
             .is_some_and(|b| b.reviews.iter().any(|r| r.get("authors").and_then(|a| a.get(0)).and_then(Value::as_i64) == Some(p.id)));
-        if before > 0 || in_repo {
+        if before || in_repo {
             return no("independence:reviewed-before");
         }
     }
@@ -668,6 +687,38 @@ fn is_deprioritized_review_task(ctx: &Ctx, t: &TaskRow) -> bool {
     t.kind == "finding-review" && floor >= 0.0 && if floor > 0.0 { t.priority > 0.0 && t.priority <= floor } else { t.priority == 0.0 }
 }
 
+/// What the leases of one task tell the dispatcher.
+#[derive(Default)]
+struct OnTask {
+    counts: SlotCounts,
+    /// The last end (or start) of a review of an object.
+    last_review: Option<String>,
+    /// The declarations on its active and fulfilled leases.
+    agents: Vec<String>,
+}
+
+/// By task, for the tasks that `dispatchable_tasks` can give. Every other lease would be read for nothing, and most leases are on
+/// tasks that are done.
+fn leases_of_offered(ctx: &Ctx, agents: bool) -> Res<HashMap<String, OnTask>> {
+    let offered = if task_window(ctx).enabled { "tasks t INDEXED BY tasks_active_available" } else { "tasks t" };
+    let backlog = if task_window(ctx).enabled { "AND t.backlog = 0" } else { "" };
+    let agent = if agents { "l.agent" } else { "NULL" };
+    let mut out: HashMap<String, OnTask> = HashMap::new();
+    let rows = ctx.db.all::<(String, i64, i64, String, Option<String>)>(&format!(
+        "SELECT l.task, l.state = 'active', l.state = 'fulfilled', CASE WHEN l.kind IN ('object-review', 'statement-check') THEN COALESCE(l.ended_at, l.issued_at) ELSE '' END,
+          CASE WHEN l.state IN ('active', 'fulfilled') THEN {agent} END
+         FROM {offered} CROSS JOIN leases l ON l.task = t.id WHERE t.base_state = 'open' {backlog} AND t.available_at <= ? AND t.id != ?"
+    ), params![ctx.now_iso(), UNSOLICITED])?;
+    for (task, active, fulfilled, reviewed, agent) in rows {
+        let on = out.entry(task).or_default();
+        on.counts.active += active;
+        on.counts.fulfilled += fulfilled;
+        on.last_review = on.last_review.take().max(Some(reviewed).filter(|r| !r.is_empty()));
+        on.agents.extend(agent);
+    }
+    Ok(out)
+}
+
 pub struct Candidate {
     pub t: TaskRow,
     /// 0 high/critical finding review, 1 other finding review (priority 60),
@@ -722,23 +773,14 @@ pub fn rank_candidates(ctx: &Ctx, p: &PersonRow, cap: &Capability, fams: &[Strin
     let degraded = mode(ctx)? == "degraded-no-leases";
     let newcomer = !ctx.db.exists("SELECT 1 FROM leases WHERE holder = ? AND state = 'fulfilled'", [p.id])?;
     let newcomer_track = ctx.policy.str(&["dispatch", "newcomer_first_track"]).unwrap_or("general");
-    let mut agents: HashMap<String, Vec<Value>> = HashMap::new();
-    if !fams.is_empty() {
-        for (task, agent) in ctx.db.all::<(String, String)>("SELECT task, agent FROM leases WHERE state IN ('active','fulfilled')", [])? {
-            agents.entry(task).or_default().push(parse_json(Some(&agent)));
-        }
-    }
-    let last_review: HashMap<String, Option<String>> = ctx.db.all::<(String, Option<String>)>(
-        "SELECT task, MAX(COALESCE(ended_at, issued_at)) AS last_at FROM leases WHERE kind IN ('object-review', 'statement-check') GROUP BY task", [],
-    )?.into_iter().collect();
     let starvation = Some(js::number_of(ctx.policy.at(&["dispatch", "review_starvation_hours"])) * HOUR as f64).filter(|h| h.is_finite() && *h > 0.0);
     let declined = declined_tasks(ctx, p.id)?;
-    let counts_map = all_slot_counts(ctx)?;
     let preload = preload_eligibility(ctx, p.id)?;
     let strict_kinds = single_answer_kinds(ctx);
     let strict = withheld_sets(ctx, answered_or_pending_task_ids(ctx)?)?;
     let (directed_min, directed_kinds) = (directed_min(ctx), directed_kinds(ctx));
     let tasks = dispatchable_tasks(ctx)?;
+    let mut leases = leases_of_offered(ctx, !fams.is_empty())?;
 
     // Duplicates are looked up only when a task that could be offered has a title long enough to compare.
     let min_tokens = follow_up_policy(&ctx.policy).min_tokens;
@@ -776,7 +818,7 @@ pub fn rank_candidates(ctx: &Ctx, p: &PersonRow, cap: &Capability, fams: &[Strin
             exclude("guardrail-held");
             continue;
         }
-        let counts = counts_map.get(&t.id).copied().unwrap_or(SlotCounts::default());
+        let OnTask { counts, last_review, agents } = leases.remove(&t.id).unwrap_or_default();
         if t.slots != UNBOUNDED && (counts.active + counts.fulfilled) as f64 >= t.slots {
             out.tracks.exclude(&track, "slots-full");
             continue;
@@ -815,7 +857,7 @@ pub fn rank_candidates(ctx: &Ctx, p: &PersonRow, cap: &Capability, fams: &[Strin
         let deprioritized_review = review && is_deprioritized_review_task(ctx, &t);
         let finding_review = review && !deprioritized_review && t.kind == "finding-review";
         let high = finding_review && sev_rank(t.subject_severity.as_deref().unwrap_or("")) >= 3;
-        let last = last_review.get(&t.id).cloned().flatten().and_then(|at| js::parse_date(&at)).into_iter().chain(js::parse_date(&t.available_at)).max().unwrap_or(0);
+        let last = last_review.and_then(|at| js::parse_date(&at)).into_iter().chain(js::parse_date(&t.available_at)).max().unwrap_or(0);
         let starved = review && !deprioritized_review && t.kind != "finding-review" && counts.active == 0 && starvation.is_some_and(|s| (ctx.now() - last) as f64 >= s);
         let directed = directed_min.is_some_and(|min| t.priority >= min) && directed_kinds.as_ref().is_none_or(|k| k.contains(&t.kind))
             && !strict.answered.contains(&t.id) && !strict.in_review.contains(&t.id);
@@ -824,7 +866,7 @@ pub fn rank_candidates(ctx: &Ctx, p: &PersonRow, cap: &Capability, fams: &[Strin
         let share = |n: i64| if t.slots == 0.0 { 0.0 } else { n as f64 / t.slots };
         out.eligible.push(Candidate {
             class, ratio: share(if review { counts.active } else { counts.active + counts.fulfilled }), done: share(counts.fulfilled),
-            same_family: agents.get(&t.id).map_or(0, |a| family_clash(fams, a)), review, deprioritized_review, directed, t,
+            same_family: if agents.is_empty() { 0 } else { family_clash(fams, &agents.iter().map(|a| parse_json(Some(a))).collect::<Vec<_>>()) }, review, deprioritized_review, directed, t,
         });
     }
     drop(answered);
@@ -1932,6 +1974,17 @@ fn lease_atlas(ctx: &Ctx) -> Res<Option<(Arc<KnowledgeAtlas>, String)>> {
     Ok(Some(atlas))
 }
 
+/// Whether `lease_atlas` has nothing to build.
+pub fn lease_atlas_ready(ctx: &Ctx) -> Res<bool> {
+    let Some(repo) = &ctx.repo else { return Ok(true) };
+    let (fingerprint, cache) = (designations_fingerprint(ctx)?, ctx.app.state.get(LeaseAtlas::default));
+    let kept = cache.lock();
+    Ok(kept.as_ref().is_some_and(|(r, f, _)| Arc::ptr_eq(r, repo) && *f == fingerprint))
+}
+pub fn prepare_lease_atlas(ctx: &Ctx) -> Res<Option<Arc<KnowledgeAtlas>>> {
+    Ok(lease_atlas(ctx)?.map(|a| a.0))
+}
+
 /// The follow-ups a campaign task asks for or forbids. None for a task without such rules.
 fn follow_up_contract(t: &TaskRow) -> Option<Value> {
     let (depth, max_depth, min, max) = (t.follow_up_depth, t.max_follow_up_depth, t.follow_up_min, t.follow_up_max);
@@ -2414,6 +2467,7 @@ pub struct Swept {
 /// Expire and release every due lease, refill the window and the question pool. `now` defaults to `ctx.now()`.
 /// `request_id`: None is `sweep-<now as ISO time>`.
 pub fn sweep(ctx: &Ctx, now: Ms, request_id: Option<&str>) -> Res<Swept> {
+    ctx.db.about_to_write()?;
     *ctx.app.state.get(LastSweep::default).0.lock() = Some(now);
     let request_id = &sweep_request_id(now, request_id);
     let out = ctx.db.tx(|| sweep_rows(ctx, now, request_id))?;

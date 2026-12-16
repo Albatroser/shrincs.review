@@ -4,7 +4,7 @@
 //! `App::run` answers the request on a connection the caller chose by the route's lane.
 use crate::{
     auth::{self, Auth}, context::{App, Ctx}, db::Db, http_boundary::{self as http, RawRequest, Reply, TaskRequest}, js, mutation_boundary::{self, Access, Command},
-    people::{person_row, sync_exception}, snapshot_service::{self, SnapshotService}, throughput::{is_schnitzel, throughput}, util::{ApiError, Category, MIN, Res, hmac_hex, not_found},
+    people::{person_row, sync_exception}, snapshot_service::{self, SnapshotService}, throughput::{is_schnitzel, throughput}, turns::{Class, class_of}, util::{ApiError, Category, MIN, Res, hmac_hex, not_found},
 };
 use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
 use regex::Regex;
@@ -17,8 +17,10 @@ pub enum Lane {
     Read,
     /// The one writer. Also for a GET that can write: standing, throughput audit entries, settling a lease.
     Write,
-    /// A read that writes only when it recognizes its caller (standing, throughput): the writer for a request with credentials, a
-    /// reader for the others. Those go on during an import.
+    /// A read that writes in rare cases: an exception that was granted or has expired, the audit entry of a throughput grant, a lease
+    /// that is over. It runs on a reader. When it tries to write there, it starts over on the writer.
+    Try,
+    /// `Try` for a request with credentials, `Read` for the others: those never write.
     Caller,
 }
 
@@ -105,50 +107,88 @@ impl App {
     /// Answers one request. `db` must match `lane(&matched)`.
     pub fn run(self: &Arc<App>, matched: Option<Matched>, raw: RawRequest, db: Db) -> Reply {
         let ctx = self.ctx(db);
-        let (path, query) = (http::request_path(&raw.path), js::search_params(&raw.query));
-        let head = raw.method == "HEAD";
-        // The first draw of every request.
-        let mut c = TaskRequest { raw, path, query, request_id: format!("req_{}", ctx.random_token(9)), params: vec![] };
-        let out = (|| {
-            // Apply the internal rate limit before any body read, even on a route miss.
-            if c.path == "/internal" || c.path.starts_with("/internal/") {
-                unauth_call(&ctx, &c, "internal")?;
-            }
-            let Some(m) = matched else { return Err(not_found("route")) };
-            c.params = m.params;
-            if c.params.iter().any(|(_, v)| v.is_empty()) {
-                return Err(not_found("route"));
-            }
-            match m.route.kind {
-                Kind::Plain(handler) => handler(&ctx, &c),
-                Kind::Cached(handler) => snapshot_cache(&ctx, &c, handler),
-                Kind::Mutation(access, command) => mutation_boundary::mutate(&ctx, &c, access, command),
-            }
-        })();
-        let mut reply = http::response_headers(&c, out.unwrap_or_else(|e| http::failure(e, &c)));
-        if reply.encoded {
-            let n = reply.body.len().to_string();
-            reply = reply.header("content-length", n);
-        }
-        if head {
-            reply.body = [].into();
-        }
-        reply
+        let (c, route) = begin(&ctx, matched, raw);
+        finish(&c, route.and_then(|r| answer(&ctx, &c, r)))
+    }
+
+    /// The same for `Lane::Try`, with a reader as `db`. When the request turns out to write, nothing has been written and the reader is
+    /// free again: then `run_again` answers it.
+    pub fn try_read(self: &Arc<App>, matched: Option<Matched>, raw: RawRequest, db: Db) -> Result<Reply, Again> {
+        let ctx = self.ctx(db);
+        let (c, route) = begin(&ctx, matched, raw);
+        let route = match route { Ok(r) => r, Err(e) => return Ok(finish(&c, Err(e))) };
+        let trying = http::Trying::new();
+        let out = answer(&ctx, &c, route);
+        drop(trying);
+        if ctx.db.write_wanted() { Err(Again { c, route }) } else { Ok(finish(&c, out)) }
+    }
+
+    /// Answers the request from its start, on the writer. Its limits are charged already, and it keeps its ID.
+    pub fn run_again(self: &Arc<App>, Again { c, route }: Again, db: Db) -> Reply {
+        let mut ctx = self.ctx(db);
+        ctx.started_over = true;
+        finish(&c, answer(&ctx, &c, route))
     }
 }
 
-/// The lane of a request, `Read` or `Write`; one without a route only needs the 404.
+/// A request that ran on a reader and has to write.
+pub struct Again {
+    pub c: TaskRequest,
+    route: &'static Route,
+}
+
+/// What comes before the handler.
+fn begin(ctx: &Ctx, matched: Option<Matched>, raw: RawRequest) -> (TaskRequest, Res<&'static Route>) {
+    let (path, query) = (http::request_path(&raw.path), js::search_params(&raw.query));
+    // The first draw of every request.
+    let mut c = TaskRequest { raw, path, query, request_id: format!("req_{}", ctx.random_token(9)), params: vec![] };
+    let route = (|| {
+        // Apply the internal rate limit before any body read, even on a route miss.
+        if c.path == "/internal" || c.path.starts_with("/internal/") {
+            unauth_call(ctx, &c, "internal")?;
+        }
+        let Some(m) = matched else { return Err(not_found("route")) };
+        c.params = m.params;
+        if c.params.iter().any(|(_, v)| v.is_empty()) {
+            return Err(not_found("route"));
+        }
+        Ok(m.route)
+    })();
+    (c, route)
+}
+
+fn answer(ctx: &Ctx, c: &TaskRequest, route: &Route) -> Res<Reply> {
+    match route.kind {
+        Kind::Plain(handler) => handler(ctx, c),
+        Kind::Cached(handler) => snapshot_cache(ctx, c, handler),
+        Kind::Mutation(access, command) => mutation_boundary::mutate(ctx, c, access, command, class_of(route.method, route.path) != Class::Other),
+    }
+}
+
+fn finish(c: &TaskRequest, out: Res<Reply>) -> Reply {
+    let mut reply = http::response_headers(c, out.unwrap_or_else(|e| http::failure(e, c)));
+    if reply.encoded {
+        let n = reply.body.len().to_string();
+        reply = reply.header("content-length", n);
+    }
+    if c.raw.method == "HEAD" {
+        reply.body = [].into();
+    }
+    reply
+}
+
+/// The lane of a request: `Read`, `Write` or `Try`. One without a route only needs the 404.
 pub fn lane(app: &App, m: &Option<Matched>, raw: &RawRequest) -> Lane {
     let Some(m) = m else { return Lane::Read };
     let has = |name: &str| raw.headers.iter().any(|(k, _)| k == name);
     // What a read worker answers in TypeScript. With a token, standing may write an audit entry.
-    if m.route.path == "/api/v1/mcp" && !has("authorization") && crate::mcp::tools::is_worker_call(&raw.body) {
-        return Lane::Read;
+    if m.route.path == "/api/v1/mcp" && crate::mcp::tools::is_worker_call(&raw.body) {
+        return if has("authorization") { Lane::Try } else { Lane::Read };
     }
     match m.route.lane {
         // Built beside the requests, the snapshot takes its own connections.
         _ if m.route.path == SNAPSHOT_PATH && app.snapshots.get().is_some() => Lane::Read,
-        Lane::Caller if has("authorization") || has("cookie") => Lane::Write,
+        Lane::Caller if has("authorization") || has("cookie") => Lane::Try,
         Lane::Caller => Lane::Read,
         lane => lane,
     }
@@ -233,6 +273,9 @@ pub fn is_schnitzel_bearer(ctx: &Ctx, authorization: Option<&str>) -> Res<bool> 
 }
 
 pub fn public_read(ctx: &Ctx, c: &TaskRequest) -> Res {
+    if ctx.started_over {
+        return Ok(());
+    }
     if is_schnitzel_bearer(ctx, c.header("authorization").as_deref())? {
         return Ok(());
     }

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, value::RawValue};
 use shrincs_api::{
     app::{Lane, lane}, checker::{model::{GovernanceRoster, RepoContent}, policy::Policy}, context::{ApiConfig, ApiSecrets, App, CallError, Content, Flags, Host, Loader, Memory, Outbound},
-    db::{Db, Shared, open_db, open_image}, http_boundary::{RawRequest, Reply}, js, snapshot_service::SnapshotService, util::{ApiError, Category, Error, Object, Res},
+    db::{Db, Shared, open_db, open_image}, http_boundary::{RawRequest, Reply}, js, links, snapshot_service::SnapshotService, util::{ApiError, Category, Error, Object, Res},
 };
 use parking_lot::Mutex;
 use rusqlite::types::ValueRef;
@@ -226,6 +226,9 @@ struct Script {
 struct Player(Arc<Mutex<Script>>);
 
 impl Script {
+    fn start_over(&mut self) {
+        (self.draws, self.random_used) = (1, 0);
+    }
     /// Draw `i` of a step, block `b`, is SHA-256("<step>:<i>:<b>"), cut to length.
     fn draw(&mut self, n: usize) -> Vec<u8> {
         let i = self.draws;
@@ -391,21 +394,25 @@ impl Tables {
         let touched = Arc::new(Mutex::new(BTreeSet::new()));
         let mut expected = HashMap::new();
         {
-            let mut c = db.lock();
+            let c = db.lock();
             let names: Vec<String> = query(&c, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'", |r| r.get(0));
             for n in names {
                 let rows = dump(&c, &n);
                 expected.insert(n, rows);
             }
-            let t = touched.clone();
-            c.update_hook(Some(move |_, _: &str, table: &str, _| {
-                let mut t = t.lock();
-                if !t.contains(table) {
-                    t.insert(table.to_owned());
-                }
-            })).expect("hook");
         }
         Tables { db, expected, sequences: vec![], touched }
+    }
+
+    /// Begins to note the tables that change, and lets the app note the rows, as on the server.
+    fn watch(&self, app: &App) {
+        let t = self.touched.clone();
+        links::watch(app, &self.db, move |table| {
+            let mut t = t.lock();
+            if !t.contains(table) {
+                t.insert(table.to_owned());
+            }
+        });
     }
 
     /// Gives the database the tables, indexes and triggers of the trace.
@@ -783,17 +790,30 @@ fn step_name(app: &App, req: Option<&Request>, call: Option<&DirectCall>) -> Str
     match (req, call) { (Some(r), _) => route_name(app, &r.method, &r.path), (_, Some(c)) => format!("call:{}", c.function), _ => panic!("a step without request or call") }
 }
 
-/// Answers a request on the lane of its route. The read lane cannot write, as on the server.
-fn request(app: &Arc<App>, tables: &Tables, req: &Request) -> Reply {
+/// Answers a request on the lane of its route. A reader cannot write, as on the server.
+fn request(app: &Arc<App>, tables: &Tables, player: &Player, req: &Request) -> Reply {
     let (path, query) = req.path.split_once('?').unwrap_or((&req.path, ""));
     let raw = RawRequest {
         method: req.method.clone(), path: path.to_owned(), query: query.to_owned(), headers: req.headers.clone(), body: req.body.as_ref().map(Body::bytes).unwrap_or_default(),
     };
     let matched = app.route(&raw.method, path);
-    if lane(app, &matched, &raw) == Lane::Read {
-        tables.db.lock().execute_batch("PRAGMA query_only = ON").unwrap();
+    let lane = lane(app, &matched, &raw);
+    let query_only = |on: bool| tables.db.lock().execute_batch(if on { "PRAGMA query_only = ON" } else { "PRAGMA query_only = OFF" }).unwrap();
+    if lane != Lane::Write {
+        query_only(true);
     }
-    app.run(matched, raw, Db::hold(&tables.db))
+    if lane != Lane::Try {
+        return app.run(matched, raw, Db::hold(&tables.db));
+    }
+    match app.try_read(matched, raw, Db::hold_reader(&tables.db)) {
+        Ok(reply) => reply,
+        Err(again) => {
+            // On the server nobody counts the draws of the first attempt. The request ID comes before it.
+            player.0.lock().start_over();
+            query_only(false);
+            app.run_again(again, Db::hold(&tables.db))
+        }
+    }
 }
 
 fn run_trace(text: &str, o: &Options) -> Vec<Done> {
@@ -803,6 +823,7 @@ fn run_trace(text: &str, o: &Options) -> Vec<Done> {
     let mut app: Option<Arc<App>> = None;
     // The recorder loses `pre` when it drops the call it belongs to.
     let mut stateless = false;
+    let mut reloaded = false;
     let mut out = vec![];
     let lines: Vec<&str> = text.split('\n').filter(|l| !l.is_empty()).collect();
     for (i, line) in lines.iter().enumerate() {
@@ -819,13 +840,19 @@ fn run_trace(text: &str, o: &Options) -> Vec<Done> {
             tables.load(t, rows.get());
         }
         tables.before_step();
+        // Rows loaded by the tool: a table is emptied without a word to the hook.
+        if let Some(app) = &app && (reloaded || pre.schema.is_some() || !pre.db.is_empty()) {
+            links::forget(app);
+        }
         let app = match &app {
             Some(a) => a,
             None => {
                 let content = Content { policy: Arc::default(), governance: Arc::default(), repo: None, repo_root: "".into() };
-                app.insert(Arc::new(App::new(
+                let a = app.insert(Arc::new(App::new(
                     Box::new(player.clone()), Box::new(player.clone()), Box::new(served.clone()), ApiConfig::default(), ApiSecrets::default(), Flags::default(), content,
-                )))
+                )));
+                tables.watch(a);
+                a
             }
         };
         // The trace does not say that an app has read workers, but their snapshots have a header of their own.
@@ -855,7 +882,7 @@ fn run_trace(text: &str, o: &Options) -> Vec<Done> {
         *served.0.lock() = Some(want.clone());
 
         let given = catch_unwind(AssertUnwindSafe(|| match (&step.req, &step.call) {
-            (Some(r), _) => Given::Reply(request(app, &tables, r)),
+            (Some(r), _) => Given::Reply(request(app, &tables, &player, r)),
             (_, Some(c)) => Given::Out(calls::run(&app.ctx(Db::hold(&tables.db)), &c.function, &c.args)),
             _ => panic!("a step without request or call"),
         }));
@@ -902,6 +929,7 @@ fn run_trace(text: &str, o: &Options) -> Vec<Done> {
             out.push(Done { route, step: step.step.to_string(), test: step.test.to_string(), request: what, outcome });
         }
         tables.restore(&changed);
+        reloaded = !changed.is_empty();
     }
     out
 }

@@ -16,13 +16,13 @@ use std::collections::HashMap;
 pub const ROUTES: &[Route] = &[
     plain("POST", "/internal/events", Lane::Write, events),
     plain("POST", "/internal/quotas/consume", Lane::Write, consume),
-    plain("GET", "/internal/leases/verify", Lane::Write, verify),
+    plain("GET", "/internal/leases/verify", Lane::Try, verify),
     plain("GET", "/internal/ids/held", Lane::Read, held),
     plain("GET", "/internal/orchestrator/research", Lane::Read, research),
-    plain("GET", "/internal/people", Lane::Write, people),
+    plain("GET", "/internal/people", Lane::Try, people),
     plain("GET", "/internal/designations", Lane::Read, designations),
-    plain("POST", "/internal/approvals/involvement", Lane::Write, involvement),
-    plain("GET", "/internal/leases/reassignable", Lane::Write, reassignable),
+    plain("POST", "/internal/approvals/involvement", Lane::Try, involvement),
+    plain("GET", "/internal/leases/reassignable", Lane::Try, reassignable),
     plain("POST", "/internal/orchestrator/credential", Lane::Write, credential),
 ];
 
@@ -64,15 +64,19 @@ fn shared(ctx: &Ctx, list: &'static str, build: impl FnOnce() -> Res<Value>) -> 
 
 fn events(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
     let (delivery, body) = signed_body(ctx, c, INTERNAL_BODY_LIMIT)?;
-    attempt(record_delivery(ctx, &delivery))?;
-    // A duplicate must never release another request's claim.
-    match attempt(handle_event(ctx, &body, &format!("delivery:{delivery}"))) {
-        Ok(result) => Ok(Reply::json_reply(&json!({ "delivery": delivery, "result": result }))),
-        Err(e) => {
-            ctx.db.run("DELETE FROM deliveries WHERE id = ?", [delivery])?;
-            Err(e)
+    let handle = || {
+        attempt(record_delivery(ctx, &delivery))?;
+        // A duplicate must never release another request's claim.
+        match attempt(handle_event(ctx, &body, &format!("delivery:{delivery}"))) {
+            Ok(result) => Ok(Reply::json_reply(&json!({ "delivery": delivery, "result": result }))),
+            Err(e) => {
+                ctx.db.run("DELETE FROM deliveries WHERE id = ?", [&delivery])?;
+                Err(e)
+            }
         }
-    }
+    };
+    // A push starts a content sync, which is a call to the outside, or imports right here.
+    if body.get("type").and_then(Value::as_str) == Some("push") { handle() } else { ctx.db.at_once(handle)? }
 }
 
 fn consume(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {

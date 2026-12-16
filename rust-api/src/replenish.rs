@@ -274,6 +274,25 @@ fn digest_atlas(ctx: &Ctx, repo: &Arc<RepoContent>) -> Res<Arc<KnowledgeAtlas>> 
     Ok(atlas)
 }
 
+fn digests_on(ctx: &Ctx) -> bool {
+    ctx.policy.on(&["strata", "synthesis", "auto_dispatch_digests"])
+}
+/// Whether `replenish_digests` has no atlas to build.
+pub fn digest_atlas_ready(ctx: &Ctx) -> Res<bool> {
+    let Some(repo) = ctx.repo.as_ref().filter(|_| digests_on(ctx)) else { return Ok(true) };
+    let (fingerprint, cache) = (designations_fingerprint(ctx)?, ctx.app.state.get(DigestAtlas::default));
+    let kept = cache.0.lock();
+    Ok(kept.as_ref().is_some_and(|(of, f, atlas)| Arc::ptr_eq(of, repo) && *f == fingerprint && Arc::ptr_eq(&atlas.policy, &ctx.policy)))
+}
+/// Takes over `fresh`, which was built from this content and these designations a moment ago, or builds one.
+pub fn prepare_digest_atlas(ctx: &Ctx, fresh: Option<Arc<KnowledgeAtlas>>) -> Res {
+    let Some(repo) = ctx.repo.as_ref().filter(|_| digests_on(ctx)) else { return Ok(()) };
+    match fresh {
+        Some(atlas) => { *ctx.app.state.get(DigestAtlas::default).0.lock() = Some((repo.clone(), designations_fingerprint(ctx)?, atlas)); Ok(()) }
+        None => digest_atlas(ctx, repo).map(drop),
+    }
+}
+
 fn next_round(ctx: &Ctx, kind: &str, subject: &str) -> Res<i64> {
     Ok(ctx.db.count("SELECT MAX(subject_round) AS m FROM tasks WHERE synthetic = 1 AND kind = ? AND subject = ?", [kind, subject])? + 1)
 }
@@ -364,7 +383,7 @@ impl Protected {
         if self.0.is_none() {
             let sets = withheld_sets(ctx, answered_or_pending_task_ids(ctx)?)?;
             // A pause on this task ID would not follow a replacement into the next round.
-            self.0 = Some(sets.held.iter().chain(&sets.in_review).cloned().chain(paused_scopes(ctx)?.tasks).collect());
+            self.0 = Some(sets.held.iter().chain(sets.in_review.iter()).cloned().chain(paused_scopes(ctx)?.tasks).collect());
         }
         Ok(!self.0.as_ref().is_some_and(|p| p.contains(&t.id)))
     }
@@ -379,7 +398,7 @@ pub fn replenish_digests(ctx: &Ctx, request_id: &str) -> Res<DigestReplenishResu
     let mut res = DigestReplenishResult::default();
     let mut protected = Protected::default();
     let key = |k| ["strata", "synthesis", k];
-    if !ctx.policy.on(&key("auto_dispatch_digests")) {
+    if !digests_on(ctx) {
         return ctx.db.tx(|| {
             for t in digest_assignments(ctx)? {
                 if protected.can_close(ctx, &t)? {

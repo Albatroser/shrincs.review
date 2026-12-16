@@ -4,13 +4,14 @@ use crate::{
 };
 use serde_json::json;
 
-/// All of them can write: authenticating applies an exception that was granted or expired, and reading limits can write a throughput audit entry.
+/// They write only in rare cases: authenticating applies an exception that was granted or has expired, and reading limits can write a
+/// throughput audit entry.
 pub const ROUTES: &[Route] = &[
-    plain("GET", "/api/v1/me", Lane::Write, me),
-    plain("GET", "/api/v1/me/attention", Lane::Write, my_attention),
-    plain("GET", "/api/v1/me/ledger", Lane::Write, ledger),
-    plain("GET", "/api/v1/auth/sessions", Lane::Write, sessions),
-    plain("GET", "/auth/sessions", Lane::Write, sessions),
+    plain("GET", "/api/v1/me", Lane::Try, me),
+    plain("GET", "/api/v1/me/attention", Lane::Try, my_attention),
+    plain("GET", "/api/v1/me/ledger", Lane::Try, ledger),
+    plain("GET", "/api/v1/auth/sessions", Lane::Try, sessions),
+    plain("GET", "/auth/sessions", Lane::Try, sessions),
 ];
 
 fn me(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {

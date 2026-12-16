@@ -3,7 +3,7 @@
 //! `Db` is one request's hold on a connection. The API has one writer connection; a request that may write holds it from
 //! its first statement to its last, except during outbound calls. That gives what TypeScript has from its single thread:
 //! everything between two `await`s happens at once.
-use crate::{js, migrations::MIGRATIONS, util::{Error, Res}};
+use crate::{js, migrations::MIGRATIONS, turns::{Turn, Turns}, util::{Error, Res}};
 use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
 pub use rusqlite::{params, types::{FromSql, ToSql, ValueRef}};
 use rusqlite::{Connection, OpenFlags, RowIndex, Statement, types::{ToSqlOutput, Value as Sql}};
@@ -15,17 +15,42 @@ pub type Shared = Arc<Mutex<Connection>>;
 pub struct Db {
     source: Shared,
     held: RefCell<Option<ArcMutexGuard<RawMutex, Connection>>>,
+    /// The place at the writer of a request, given back during an outbound call. After `held`: the next one finds the connection free.
+    turn: RefCell<Option<(Arc<Turns>, Option<Turn>)>>,
     depth: Cell<u32>,
     /// A read-only connection: the request sees one state of the database from start to end, as TypeScript's one thread does.
     reader: bool,
     /// Set while the database is being rebuilt from an audit export: state replays must not write new entries.
     pub suppressed: Cell<bool>,
+    /// Set when somebody tried to write on a reader.
+    write_wanted: Cell<bool>,
 }
 
 impl Db {
     /// Waits for the connection.
     pub fn hold(source: &Shared) -> Db {
-        Db { source: source.clone(), held: RefCell::new(Some(source.lock_arc())), depth: Cell::new(0), reader: false, suppressed: Cell::new(false) }
+        Db {
+            source: source.clone(), held: RefCell::new(Some(source.lock_arc())), turn: RefCell::default(), depth: Cell::new(0), reader: false, suppressed: Cell::new(false),
+            write_wanted: Cell::new(false),
+        }
+    }
+    /// The writer, for a request that has its turn.
+    pub fn hold_in_turn(source: &Shared, turns: &Arc<Turns>, turn: Turn) -> Db {
+        let db = Db::hold(source);
+        *db.turn.borrow_mut() = Some((turns.clone(), Some(turn)));
+        db
+    }
+    /// Whether this request has to be answered on the writer: it runs on a reader and tried to write.
+    pub fn write_wanted(&self) -> bool {
+        self.write_wanted.get()
+    }
+    /// Call it before changing something in memory that goes with a write. Fails on a reader, as the write itself will.
+    pub fn about_to_write(&self) -> Res {
+        if !self.reader {
+            return Ok(());
+        }
+        self.write_wanted.set(true);
+        Err(Error::Internal("attempt to write a readonly database".into()))
     }
     /// A hold on a connection of the pool. `App::ctx` starts its snapshot.
     pub fn hold_reader(source: &Shared) -> Db {
@@ -60,7 +85,13 @@ impl Db {
         }
         self.end_snapshot();
         *self.held.borrow_mut() = None;
+        if let Some((_, turn)) = &mut *self.turn.borrow_mut() {
+            *turn = None;
+        }
         let out = f();
+        if let Some((turns, turn)) = &mut *self.turn.borrow_mut() {
+            *turn = Some(turns.back());
+        }
         *self.held.borrow_mut() = Some(self.source.lock_arc());
         self.begin_snapshot();
         out
@@ -100,6 +131,9 @@ impl Db {
     }
     /// A write; returns the number of rows changed. The rusqlite error is kept so that callers can look for a constraint.
     pub fn try_run(&self, sql: &str, params: impl Params) -> rusqlite::Result<usize> {
+        if self.reader {
+            self.write_wanted.set(true);
+        }
         self.with(|c| {
             let mut s = c.prepare_cached(sql)?;
             params.bind(&mut s)?;
@@ -131,6 +165,14 @@ impl Db {
             self.batch(&rollback)?;
         }
         out
+    }
+
+    /// Runs `f`, which may hold transactions and fail after some of them, as one: the disk is waited for once. What `f` gives is not
+    /// looked at, so an error rolls back no more than without this.
+    pub fn at_once<T>(&self, f: impl FnOnce() -> T) -> Res<T> {
+        let mut out = None;
+        self.tx(|| { out = Some(f()); Ok(()) })?;
+        Ok(out.expect("it ran"))
     }
 
     pub fn get_meta(&self, key: &str) -> Res<Option<String>> {

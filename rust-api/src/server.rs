@@ -10,18 +10,21 @@
 //! |---|---|---|
 //! | Open connections | `MAX_CONNECTIONS` (800) | wait in the listen queue |
 //! | Reads | one per reader connection | wait |
-//! | Writes, waiting for the writer or for GitHub | `WRITES` (128) | wait |
+//! | Writes that wait for the writer | by class, in all 3 of 4 connections (turns.rs) | 503 with `Retry-After` |
+//! | Writes of the class that can call GitHub, with a thread | `WRITES` (128) | wait in that queue |
 //! | Request body | 512 KiB on `/internal`, the mission and MCP, else 64 KiB; each handler has its own | 413 |
 //! | Headers | 16 KiB, 30 s | 431, or the connection closes |
 //! | A connection on which nothing moves | 30 s | it closes, and a request that still waits is dropped |
 //!
-//! A write that waits for an import or for GitHub can never keep a read from a thread. `/healthz` has a connection of its own.
+//! A write that waits for an import or for GitHub can never keep a read from a thread, and all of them together leave a quarter of
+//! the connections to the reads. A read that turns out to write (`Lane::Try`) takes its turn among the writes. `/healthz` has a
+//! connection of its own.
 use crate::{
     api_config::Settings, api_workers::{Fault, Hooks, Job, Jobs, Listener, Syncing, Work, start_api_workers}, app::{self, Lane}, autoreview, aws::{Lambda, system_now}, checker::loader,
     contentsync::{ContentSync, ContentSyncOptions, GitHubContentFetcher, LoadRepo, Log}, context::{App, CallError, Content, Ctx, DiskLoader, Flags, Host, Outbound}, db::{Db, Shared, open_db, open_reader},
     github::{GITHUB_TIMEOUT, HttpGitHubClient}, http_boundary::{self as http, INTERNAL_BODY_LIMIT, PUBLIC_BODY_LIMIT, RawRequest, Reply, TaskRequest}, http_client::{Http, Stop},
-    issuefiler::{Broker, BrokerIssueFiler, ISSUE_FILER_TIMEOUT, ReadCredential}, js, leases::{apply_worker_outage_grace, sweep}, people::record_throughput_changes, pr_reconcile::{self, CheckedAt, GitHubPullReader, reconcile_prs},
-    snapshot::export_data, snapshot_service::SnapshotService, tasks::import_repo, util::{ApiError, Category, Error, Res},
+    issuefiler::{Broker, BrokerIssueFiler, ISSUE_FILER_TIMEOUT, ReadCredential}, js, leases::{apply_worker_outage_grace, sweep}, links, people::record_throughput_changes, pr_reconcile::{self, CheckedAt, GitHubPullReader, reconcile_prs},
+    snapshot::export_data, snapshot_service::SnapshotService, tasks::import_repo, prepared, turns::{self, Class, Turns, class_of}, util::{ApiError, Category, Error, Res},
 };
 use bytes::Bytes;
 use futures_util::{FutureExt, future::BoxFuture};
@@ -82,7 +85,7 @@ impl Clients {
         if self.stop.stopped() {
             return Err(stopped());
         }
-        let out = self.runtime.block_on(async { tokio::select! { out = work => out, () = self.stop.wait() => Err(stopped()) } });
+        let out = self.runtime.block_on(async { tokio::select! { biased; () = self.stop.wait() => Err(stopped()), out = work => out } });
         if self.stop.stopped() { Err(stopped()) } else { out }
     }
 
@@ -134,7 +137,8 @@ impl Outbound for Clients {
 
 // ---- requests -------------------------------------------------------------------------------------------------------------------------
 
-/// Requests of the write lane that may be on a thread at once. Each waits for the writer or for an outbound call of up to 10 s.
+/// Writes of `Class::Other` that may have begun at once. Each can wait for an outbound call of up to 10 s, on its thread. Of the
+/// other classes only the one whose turn it is has a thread.
 const WRITES: usize = 128;
 /// Threads for handlers and jobs. More than the sum of the limits, so that none of them waits for a thread.
 pub const BLOCKING_THREADS: usize = 320;
@@ -164,6 +168,11 @@ pub struct Server {
     next: AtomicUsize,
     reads: Semaphore,
     writes: Semaphore,
+    /// Requests that wait for a permit of `writes`.
+    waiting: AtomicUsize,
+    pub turns: Arc<Turns>,
+    /// One at a time prepares what assignments need.
+    preparing: tokio::sync::Mutex<()>,
     active: Arc<watch::Sender<usize>>,
     stop: Stop,
 }
@@ -186,6 +195,9 @@ fn respond(reply: Reply) -> Answer {
     }
     r.body(Full::new(Bytes::from_owner(Body(reply.body)))).unwrap_or_else(|_| bare(503))
 }
+fn failed() -> Reply {
+    Reply::new(503, "application/json", "{\"error\":\"unavailable\",\"reason\":\"internal-error\"}").header("cache-control", "no-store")
+}
 fn bare(status: u16) -> Answer {
     let mut r = Response::new(Full::default());
     *r.status_mut() = status.try_into().expect("a status");
@@ -205,9 +217,9 @@ fn body_limit(path: &str) -> usize {
 }
 
 impl Server {
-    pub fn new(app: Arc<App>, writer: Shared, readers: Vec<Shared>, health: Shared, stop: Stop) -> Server {
+    pub fn new(app: Arc<App>, writer: Shared, readers: Vec<Shared>, health: Shared, stop: Stop, connections: usize) -> Server {
         let reads = Semaphore::new(readers.len());
-        Server { app, writer, readers, health, next: AtomicUsize::new(0), reads, writes: Semaphore::new(WRITES), active: Arc::new(watch::channel(0).0), stop }
+        Server { app, writer, readers, health, next: AtomicUsize::new(0), reads, writes: Semaphore::new(WRITES), waiting: AtomicUsize::new(0), turns: Turns::new(connections), preparing: Default::default(), active: Arc::new(watch::channel(0).0), stop }
     }
 
     /// A free reader. There is one for whoever holds a permit of `reads`.
@@ -229,12 +241,83 @@ impl Server {
         match ctx.db.exists("SELECT 1", []) { Ok(true) => reply(200, "{\"ok\":true}\n"), _ => reply(503, "{\"ok\":false}\n") }
     }
 
+    /// A request that gets no further.
+    fn unanswered(&self, raw: RawRequest) -> TaskRequest {
+        let (path, query) = (http::request_path(&raw.path), js::search_params(&raw.query));
+        TaskRequest { raw, path, query, request_id: format!("req_{}", crate::util::base64url(&self.app.host.random_bytes(9))), params: vec![] }
+    }
+
     /// The 503 of a request that the shutdown found before it could write anything.
     fn aborted(&self, raw: RawRequest, reason: &str) -> Reply {
-        let (path, query) = (http::request_path(&raw.path), js::search_params(&raw.query));
-        let request_id = format!("req_{}", crate::util::base64url(&self.app.host.random_bytes(9)));
-        let c = TaskRequest { raw, path, query, request_id, params: vec![] };
+        let c = self.unanswered(raw);
         http::response_headers(&c, http::error_response(&ApiError::new(Category::Unavailable, reason)))
+    }
+
+    /// The answer to a write that cannot wait any longer.
+    fn busy(&self, work: Waiting) -> Reply {
+        let c = match work { Waiting::New(_, raw) => self.unanswered(raw), Waiting::Again(again) => again.c };
+        http::response_headers(&c, http::error_response(&turns::busy()))
+    }
+
+    /// Answers a request on the writer when its turn comes.
+    async fn write(self: &Arc<Self>, class: Class, mut work: Waiting, mut active: Active) -> Reply {
+        // Content that comes in while it waits has to be prepared again. After the last round the request does that itself.
+        for round in 0.. {
+            let waited = timeout(turns::PATIENCE, async {
+                // The permit comes first: whoever has the turn waits for nothing but the jobs.
+                let permit = if class == Class::Other { Some(WritePermit::get(self).await?) } else { None };
+                Some((self.turns.enter(class)?.turn().await?, permit))
+            });
+            // While it waits here, a request whose client goes away is dropped. The stop comes first, also when the turn arrives with
+            // it: nothing has begun. A turn that was sent meanwhile goes on to the next one when `waited` is dropped, and in
+            // `timeout` the turn comes before the end of the time.
+            let waited = tokio::select! {
+                biased;
+                () = self.stop.wait() => return match work { Waiting::New(_, raw) => self.aborted(raw, "request-aborted"), _ => self.busy(work) },
+                w = waited => w,
+            };
+            let Ok(Some((turn, permit))) = waited else { return self.busy(work) };
+            let this = self.clone();
+            let out = spawn_blocking(move || {
+                // From here on it runs to its end, whatever the client does, and the shutdown waits for it.
+                let _permit = permit;
+                let mut db = Db::hold_in_turn(&this.writer, &this.turns, turn);
+                if class == Class::Assign && round < 3 {
+                    let ctx = this.app.ctx(db);
+                    let ready = prepared::ready(&ctx);
+                    match ctx.into_db() { Some(d) if ready => db = d, _ => return Err((work, active)) }
+                }
+                let reply = match work { Waiting::New(matched, raw) => this.app.run(matched, raw, db), Waiting::Again(again) => this.app.run_again(again, db) };
+                drop(active);
+                Ok(reply)
+            });
+            match out.await {
+                Ok(Ok(reply)) => return reply,
+                Ok(Err(unprepared)) => (work, active) = unprepared,
+                Err(_) => return failed(),
+            }
+            self.prepare().await;
+        }
+        unreachable!()
+    }
+
+    /// `prepare` beside everything else, unless the server stops. The shutdown waits for it.
+    fn prepare_soon(self: Arc<Self>, runtime: &Handle) {
+        let active = Active::enter(&self.active);
+        if !self.stop.stopped() {
+            runtime.spawn(async move { self.prepare().await; drop(self); drop(active) });
+        }
+    }
+
+    /// Builds on a reader what assignments and the sweep would build on the writer. A failure shows there.
+    async fn prepare(self: &Arc<Self>) {
+        let _one = self.preparing.lock().await;
+        let Ok(permit) = self.reads.acquire().await.map(|p| p.forget()).map(|()| Permit(self.clone())) else { return };
+        let this = self.clone();
+        let _ = spawn_blocking(move || {
+            let _held = permit;
+            let _ = prepared::prepare(&this.app.ctx(this.reader()));
+        }).await;
     }
 
     pub async fn handle(self: Arc<Self>, req: Request<Incoming>) -> Answer {
@@ -254,7 +337,6 @@ impl Server {
         let mut raw = RawRequest {
             method: parts.method.as_str().to_owned(), path: parts.uri.path().to_owned(), query: parts.uri.query().unwrap_or("").to_owned(), headers: headers(&parts.headers), body: vec![],
         };
-        let failed = || Reply::new(503, "application/json", "{\"error\":\"unavailable\",\"reason\":\"internal-error\"}").header("cache-control", "no-store");
         if raw.path == "/healthz" && !has_body {
             let this = self.clone();
             return respond(spawn_blocking(move || this.healthz(&raw)).await.unwrap_or_else(|_| failed()));
@@ -273,26 +355,35 @@ impl Server {
                 }
             };
             raw.body = tokio::select! {
-                out = timeout(BODY_TIME, read) => match out { Ok(Ok(b)) => b, Ok(Err(())) => return bare(400), Err(_) => return bare(408) },
+                biased;
                 () = self.stop.wait() => return respond(self.aborted(raw, "shutting-down")),
+                out = timeout(BODY_TIME, read) => match out { Ok(Ok(b)) => b, Ok(Err(())) => return bare(400), Err(_) => return bare(408) },
             };
         }
         let (matched, head) = (self.app.route(&raw.method, &raw.path), raw.method == "HEAD");
         let lane = app::lane(&self.app, &matched, &raw);
-        // While it waits here, a request whose client goes away is dropped.
-        let turn = if lane == Lane::Write { &self.writes } else { &self.reads };
-        let permit = tokio::select! { p = turn.acquire() => p.map(|p| p.forget()).is_ok(), () = self.stop.wait() => false };
-        if !permit {
-            return respond(self.aborted(raw, "request-aborted"));
-        }
-        let permit = Permit(self.clone(), lane);
-        let reply = spawn_blocking(move || {
-            // From here on it runs to its end, whatever the client does, and the shutdown waits for it.
-            let _held = (permit, active);
-            let db = if lane == Lane::Write { Db::hold(&self.writer) } else { self.reader() };
-            self.app.run(matched, raw, db)
-        });
-        let mut reply = reply.await.unwrap_or_else(|_| failed());
+        let mut reply = if lane == Lane::Write {
+            let class = matched.as_ref().map_or(Class::Other, |m| class_of(m.route.method, m.route.path));
+            self.write(class, Waiting::New(matched, raw), active).await
+        } else {
+            // While it waits here, a request whose client goes away is dropped.
+            let permit = tokio::select! { biased; () = self.stop.wait() => false, p = self.reads.acquire() => p.map(|p| p.forget()).is_ok() };
+            if !permit {
+                return respond(self.aborted(raw, "request-aborted"));
+            }
+            let (this, permit) = (self.clone(), Permit(self.clone()));
+            let read = spawn_blocking(move || {
+                // From here on it runs to its end, whatever the client does, and the shutdown waits for it.
+                let _held = permit;
+                let db = this.reader();
+                if lane == Lane::Read { Ok(this.app.run(matched, raw, db)) } else { this.app.try_read(matched, raw, db).map_err(|again| (again, active)) }
+            });
+            match read.await {
+                Ok(Ok(reply)) => reply,
+                Ok(Err((again, active))) => self.write(Class::Quick, Waiting::Again(again), active).await,
+                Err(_) => failed(),
+            }
+        };
         // What Bun sends for a body that it was not told the length of.
         if head && !reply.headers.iter().any(|h| h.0 == "content-length") {
             reply = reply.header("content-length", "0");
@@ -301,11 +392,39 @@ impl Server {
     }
 }
 
-/// A turn in a lane, given back when the handler ends.
-struct Permit(Arc<Server>, Lane);
+/// A request for the writer.
+enum Waiting {
+    New(Option<app::Matched>, RawRequest),
+    Again(app::Again),
+}
+
+/// The use of a reader, given back when the handler ends.
+struct Permit(Arc<Server>);
 impl Drop for Permit {
     fn drop(&mut self) {
-        (if self.1 == Lane::Write { &self.0.writes } else { &self.0.reads }).add_permits(1);
+        self.0.reads.add_permits(1);
+    }
+}
+
+/// A place among the writes that can have an outbound call under way.
+struct WritePermit(Arc<Server>);
+impl WritePermit {
+    /// None when as many wait for one as may wait for the writer.
+    async fn get(server: &Arc<Server>) -> Option<WritePermit> {
+        struct Waits<'a>(&'a AtomicUsize);
+        impl Drop for Waits<'_> { fn drop(&mut self) { self.0.fetch_sub(1, Ordering::Relaxed); } }
+        let before = server.waiting.fetch_add(1, Ordering::Relaxed);
+        let _waits = Waits(&server.waiting);
+        if before >= server.turns.bound(Class::Other) {
+            return None;
+        }
+        server.writes.acquire().await.ok()?.forget();
+        Some(WritePermit(server.clone()))
+    }
+}
+impl Drop for WritePermit {
+    fn drop(&mut self) {
+        self.0.writes.add_permits(1);
     }
 }
 
@@ -373,8 +492,8 @@ impl HttpListener {
         *out.accepting.lock() = Some(tokio::spawn(async move {
             let (graceful, room) = (GracefulShutdown::new(), Arc::new(Semaphore::new(max_connections)));
             loop {
-                let Ok(permit) = (tokio::select! { p = room.clone().acquire_owned() => p, () = closing.wait() => break }) else { break };
-                let accepted = tokio::select! { a = listener.accept() => a, () = closing.wait() => break };
+                let Ok(permit) = (tokio::select! { biased; () = closing.wait() => break, p = room.clone().acquire_owned() => p }) else { break };
+                let accepted = tokio::select! { biased; () = closing.wait() => break, a = listener.accept() => a };
                 let Ok((stream, _)) = accepted else {
                     // Out of file descriptors, or a connection that ended before it was accepted.
                     sleep(Duration::from_millis(50)).await;
@@ -388,7 +507,7 @@ impl HttpListener {
                 let (connection, forced) = (graceful.watch(connection), forced.clone());
                 tokio::spawn(async move {
                     // An error is the client's: it went away, sent no HTTP or did nothing for too long.
-                    tokio::select! { _ = connection => {}, () = forced.wait() => {} }
+                    tokio::select! { biased; () = forced.wait() => {}, _ = connection => {} }
                     drop(permit);
                 });
             }
@@ -566,6 +685,7 @@ pub async fn serve(mut s: Settings, parts: Parts, signal: impl Future<Output = &
             content_sync: syncs, pull_reader: outbound.pull_reader.is_some(), started_at: js::iso(host.now()),
         };
         let app = Arc::new(App::new(Box::new(host), Box::new(Shares(outbound)), Box::new(DiskLoader), s.config.clone(), s.secrets.clone(), flags, content));
+        links::watch(&app, &writer, |_| {});
         let repo = load(root, None)?;
         {
             let ctx = app.ctx(Db::hold(&writer));
@@ -579,7 +699,7 @@ pub async fn serve(mut s: Settings, parts: Parts, signal: impl Future<Output = &
             let writer = move || Db::hold(&of.upgrade().expect("the server has closed the database"));
             let _ = app.snapshots.set(SnapshotService::new(Box::new(move || Db::hold_reader(&own)), Box::new(writer)));
         }
-        Ok(Arc::new(Server::new(app, writer, readers, reader()?, server_stop)))
+        Ok(Arc::new(Server::new(app, writer, readers, reader()?, server_stop, s.max_connections)))
     }).await.map_err(|_| "startup panicked")??;
 
     // A signal during startup must end it without listening or polling.
@@ -595,6 +715,8 @@ pub async fn serve(mut s: Settings, parts: Parts, signal: impl Future<Output = &
     });
     if let Some(sync) = &content_sync {
         let _ = clients.content_sync.set(Arc::downgrade(sync));
+        let (server, runtime) = (Arc::downgrade(&server), Handle::current());
+        let _ = sync.imported.set(Box::new(move || if let Some(server) = server.upgrade() { server.prepare_soon(&runtime) }));
     }
     // The worker's first sweep tick comes one interval after start, but next/claim/heartbeat sweep on demand. Extend the leases
     // for the downtime before listening so no request expires them without the grace (#28884). Fail-open on purpose: a failure
@@ -605,11 +727,15 @@ pub async fn serve(mut s: Settings, parts: Parts, signal: impl Future<Output = &
     }
     let socket = TcpListener::bind((s.hostname.as_str(), s.port)).await.map_err(|e| format!("cannot listen on {}:{}: {e}", s.hostname, s.port))?;
     let listener = Arc::new(HttpListener::start(socket, server.clone(), s.max_connections, parts.idle).map_err(|e| e.to_string())?);
+    server.clone().prepare_soon(&Handle::current());
     let reviews = s.auto_review.is_some();
     let (checked, stopping, line) = (Mutex::new(CheckedAt::default()), stop.clone(), log.clone());
     let (dispatch_stop, resettled) = (stop.clone(), server.clone());
     let jobs = Jobs {
-        sweep: job(&server, move |ctx| { grace(ctx)?; sweep(ctx, ctx.now(), None).map(drop) }),
+        sweep: {
+            let (server, sweep) = (server.clone(), job(&server, move |ctx| { grace(ctx)?; sweep(ctx, ctx.now(), None).map(drop) }));
+            Arc::new(move || { let (server, sweep) = (server.clone(), sweep.clone()); async move { server.prepare().await; sweep().await }.boxed() })
+        },
         dispatch: reviews.then(|| job(&server, move |ctx| autoreview::dispatch(ctx, &|| dispatch_stop.stopped()).map(drop))),
         resettle: reviews.then(|| Arc::new(move |id: String| job(&resettled, move |ctx| autoreview::resettle(ctx, &id).map(drop))()) as Arc<dyn Fn(String) -> Work + Send + Sync>),
         content_sync: content_sync.clone().map(|c| Arc::new(Synced(c)) as Arc<dyn Syncing>),

@@ -166,11 +166,22 @@ impl Api {
     }
     async fn event(&self, body: Value) -> (u16, Value) {
         static DELIVERIES: AtomicUsize = AtomicUsize::new(0);
+        self.deliver(&format!("d-{}", DELIVERIES.fetch_add(1, Ordering::SeqCst)), body).await
+    }
+    async fn deliver(&self, delivery: &str, body: Value) -> (u16, Value) {
         let (path, raw) = ("/internal/events", body.to_string());
-        let (ts, delivery) = (shrincs_api::aws::system_now() / 1000, format!("d-{}", DELIVERIES.fetch_add(1, Ordering::SeqCst)));
+        let ts = shrincs_api::aws::system_now() / 1000;
         let payload = format!("{ts}.{delivery}.{raw}");
         let r = self.request(Method::POST, path, None, Some(body)).header("x-shrincs-timestamp", ts).header("x-shrincs-delivery", delivery)
             .header("x-shrincs-signature-256", format!("sha256={}", hmac_hex("hmac", &payload))).header("x-shrincs-signature-v2-256", format!("sha256={}", hmac_hex("hmac", format!("POST\n{path}\n{payload}"))));
+        answer(r.send().await.unwrap()).await
+    }
+    /// A signed GET.
+    async fn signed(&self, path: &str) -> (u16, Value) {
+        let (ts, delivery) = (shrincs_api::aws::system_now() / 1000, "a-read");
+        let payload = format!("{ts}.{delivery}.");
+        let r = self.request(Method::GET, path, None, None).header("x-shrincs-timestamp", ts).header("x-shrincs-delivery", delivery)
+            .header("x-shrincs-signature-256", format!("sha256={}", hmac_hex("hmac", &payload))).header("x-shrincs-signature-v2-256", format!("sha256={}", hmac_hex("hmac", format!("GET\n{path}\n{payload}"))));
         answer(r.send().await.unwrap()).await
     }
     fn rows(&self, sql: &str) -> Vec<Value> {
@@ -536,6 +547,168 @@ async fn a_review_result_dispatches_the_next_job() {
     let sent = api.outside.requests().into_iter().find(|r| r.path.contains("/functions/reviewer/")).unwrap();
     assert_eq!((sent.json()["job_id"].as_str(), sent.header("x-amz-invocation-type")), (Some("ARJ-2"), Some("Event")));
     api.stop().await;
+}
+
+// ---- many at once -----------------------------------------------------------------------------------------------------------------------
+
+async fn all<T: Send + 'static>(work: impl IntoIterator<Item = impl Future<Output = T> + Send + 'static>) -> Vec<T> {
+    let work: Vec<_> = work.into_iter().map(|w| tokio::spawn(w)).collect();
+    let mut out = vec![];
+    for w in work { out.push(w.await.unwrap()) }
+    out
+}
+async fn claim(api: &Api, token: &str, n: usize) -> String {
+    let (status, body) = api.post("/api/v1/leases/claim", Some(token), agent(&format!("TASK-0005{n:02}"))).await;
+    assert_eq!(status, 200, "{body}");
+    body["lease"]["id"].as_str().unwrap().to_owned()
+}
+
+/// Every write once, also when it is sent twice, in one audit chain, and no read between a write and its audit entry. A debug build
+/// compares the kept answers with the tables at each use too (links.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn many_writes_at_once() {
+    const PEOPLE: usize = 16;
+    const NOTES: usize = 6;
+    let api = Arc::new(Start::new(PEOPLE).go().await);
+    let mut tokens = vec![];
+    for _ in 0..PEOPLE { tokens.push(api.sign_in().await) }
+    let done = Arc::new(AtomicBool::new(false));
+    let reader = std::thread::spawn({
+        let (done, db) = (done.clone(), shrincs_api::db::open_reader(&api.tmp.join("api.sqlite")).unwrap());
+        move || {
+            let mut n = 0;
+            while !done.load(Ordering::SeqCst) {
+                let c = db.lock().query_row(
+                    "SELECT (SELECT COUNT(*) FROM leases) - (SELECT COUNT(*) FROM audit WHERE op = 'lease.issue'), (SELECT COUNT(*) FROM notes) - (SELECT COUNT(*) FROM audit WHERE op = 'lease.note'),
+                      (SELECT COUNT(*) FROM prs) - (SELECT COUNT(*) FROM deliveries WHERE id LIKE 'opened-%'), (SELECT COUNT(*) FROM idempotency WHERE status = 503)", [], |r| Ok([r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?, r.get(3)?]),
+                ).unwrap();
+                assert_eq!(c, [0; 4], "half of a write");
+                n += 1;
+            }
+            n
+        }
+    });
+    let people = tokens.into_iter().enumerate().map(|(n, token)| {
+        let api = api.clone();
+        async move {
+            let lease = claim(&api, &token, n).await;
+            let mut sent: Vec<std::pin::Pin<Box<dyn Future<Output = (&'static str, u16, Value)> + Send>>> = vec![];
+            for i in 0..NOTES {
+                // Each twice, with the same key.
+                for _ in 0..2 {
+                    let r = api.http.post(format!("http://{}/api/v1/leases/{lease}/notes", api.addr)).bearer_auth(&token).header("idempotency-key", format!("note-{n}-{i}"))
+                        .body(json!({ "type": "progress", "text": format!("Step {i}: read section {i} of part {n}.") }).to_string());
+                    sent.push(Box::pin(async move { let (s, b) = answer(r.send().await.unwrap()).await; ("note", s, b) }));
+                }
+            }
+            for _ in 0..2 {
+                let (a, l) = (api.clone(), lease.clone());
+                let body = json!({ "type": "pr.opened", "pr": 900 + n, "author": a.rows(&format!("SELECT holder FROM leases WHERE id = '{l}'"))[0]["holder"], "lease": l });
+                sent.push(Box::pin(async move { let (s, b) = a.deliver(&format!("opened-{n}"), body).await; ("event", s, b) }));
+                let (a, t) = (api.clone(), token.clone());
+                sent.push(Box::pin(async move { let (s, b) = answer(a.request(Method::GET, "/api/v1/me", Some(&t), None).send().await.unwrap()).await; ("me", s, b) }));
+                let (a, t, l) = (api.clone(), token.clone(), lease.clone());
+                sent.push(Box::pin(async move { let (s, b) = a.post(&format!("/api/v1/leases/{l}/heartbeat"), Some(&t), json!({ "seq": 1 })).await; ("heartbeat", s, b) }));
+            }
+            let mut events = vec![];
+            for (what, status, body) in all(sent).await {
+                if what == "event" { events.push(status) } else { assert_eq!(status, 200, "{what}: {body}") }
+            }
+            events.sort();
+            assert_eq!(events, [200, 409], "the same delivery twice");
+            assert_eq!(api.event(json!({ "type": "pr.merged", "pr": 900 + n })).await.0, 200);
+            let (status, body) = api.post(&format!("/api/v1/leases/{lease}/release"), Some(&token), json!({ "reason": "submitted" })).await;
+            assert_eq!(status, 200, "{body}");
+            // Asks for the answered tasks, which the merge has just changed.
+            let (status, body) = api.post("/api/v1/leases/next", Some(&token), json!({ "agent": agent("")["agent"] })).await;
+            assert!(status == 200 || body["error"] == "no-work", "{status} {body}");
+        }
+    });
+    all(people).await;
+    done.store(true, Ordering::SeqCst);
+    assert!(reader.join().unwrap() > 0);
+    for (sql, n) in [
+        ("SELECT COUNT(*) AS n FROM notes", PEOPLE * NOTES), ("SELECT COUNT(DISTINCT content) AS n FROM notes", PEOPLE * NOTES), ("SELECT COUNT(*) AS n FROM prs WHERE state = 'merged'", PEOPLE),
+        ("SELECT COUNT(*) AS n FROM leases WHERE release_reason = 'submitted' AND hb_seq = 1", PEOPLE), ("SELECT COUNT(*) AS n FROM audit WHERE op = 'lease.release'", PEOPLE),
+    ] {
+        assert_eq!(api.rows(sql), [json!({ "n": n })], "{sql}");
+    }
+    let (_, chain) = answer(api.get("/api/v1/audit/verify").await).await;
+    assert_eq!(chain["ok"], true, "{chain}");
+    assert_eq!(api.alerts(), [""; 0]);
+    Arc::into_inner(api).unwrap().stop().await;
+}
+
+/// Reads that turn out to write start over on the writer: what they write is there once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reads_that_have_to_write() {
+    let api = Arc::new(Start::new(2).go().await);
+    let token = api.sign_in().await;
+    let lease = claim(&api, &token, 0).await;
+    let person = api.rows("SELECT holder FROM leases")[0]["holder"].as_i64().unwrap();
+    let server = api.server.upgrade().unwrap();
+    server.writer.lock().execute(
+        "INSERT INTO controls (scope, value, reason, by, at) VALUES (?1, '{\"profile\":\"earned-proven\",\"expires\":\"2026-01-01T00:00:00.000Z\",\"reason\":\"r\",\"by\":\"u1\"}', 'r', 'u1', '2025-12-30T00:00:00.000Z')", [format!("throughput:{person}")],
+    ).unwrap();
+    let me = |_| { let (api, token) = (api.clone(), token.clone()); async move { answer(api.request(Method::GET, "/api/v1/me", Some(&token), None).send().await.unwrap()).await } };
+    let answers = all((0..20).map(me)).await;
+    assert!(answers.iter().all(|a| a.0 == 200 && *a == answers[0]), "{answers:?}");
+    assert_eq!(api.rows("SELECT COUNT(*) AS n FROM audit WHERE op = 'throughput.expire'"), [json!({ "n": 1 })]);
+    // Nothing is left to write: /me and verify do not wait for the writer any more.
+    let busy = Db::hold(&server.writer);
+    let path = format!("/internal/leases/verify?lease={lease}&holder={person}");
+    let t = Instant::now();
+    assert_eq!(me(0).await.0, 200);
+    assert_eq!(api.signed(&path).await.1["reason"], "ok");
+    assert!(t.elapsed() < Duration::from_millis(1500), "{:?}", t.elapsed());
+    drop(busy);
+    // A lease that is over ends once, whoever sees it first.
+    server.writer.lock().execute("UPDATE leases SET expires_at = '2026-01-01T00:00:00.000Z'", []).unwrap();
+    let verify = |_| { let (api, path) = (api.clone(), path.clone()); async move { api.signed(&path).await } };
+    let beat = |_| { let (api, token, path) = (api.clone(), token.clone(), format!("/api/v1/leases/{lease}/heartbeat")); async move { api.post(&path, Some(&token), json!({})).await } };
+    let (seen, beats) = tokio::join!(all((0..20).map(verify)), all((0..5).map(beat)));
+    assert!(seen.iter().all(|a| a.0 == 200 && a.1["state"] == "expired"), "{seen:?}");
+    assert!(beats.iter().all(|a| a.0 == 200 && a.1["state"] == "expired"), "{beats:?}");
+    assert_eq!(api.rows("SELECT COUNT(*) AS n FROM audit WHERE op = 'lease.expire'"), [json!({ "n": 1 })]);
+    let (_, chain) = answer(api.get("/api/v1/audit/verify").await).await;
+    assert_eq!(chain["ok"], true, "{chain}");
+    drop(server);
+    Arc::into_inner(api).unwrap().stop().await;
+}
+
+/// Above the bound a write is refused at once and has done nothing. Reads and the others go on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_full_queue_for_the_writer() {
+    let api = Arc::new(Start::new(1).set("MAX_CONNECTIONS", "64").go().await);
+    let token = api.sign_in().await;
+    let lease = claim(&api, &token, 0).await;
+    let server = api.server.upgrade().unwrap();
+    let busy = Db::hold(&server.writer);
+    let t = Instant::now();
+    let note = |n: usize| {
+        let r = api.request(Method::POST, &format!("/api/v1/leases/{lease}/notes"), Some(&token), Some(json!({ "type": "progress", "text": format!("Part {n} is read.") })));
+        async move { let r = r.send().await.unwrap(); (r.status().as_u16(), r.headers().get("retry-after").map(|h| h.to_str().unwrap().to_owned()), t.elapsed()) }
+    };
+    let notes: Vec<_> = (0..40).map(|n| tokio::spawn(note(n))).collect();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let asked = Instant::now();
+    assert_eq!(api.get("/api/v1/status").await.status(), 200);
+    assert!(asked.elapsed() < Duration::from_millis(500), "{:?}", asked.elapsed());
+    drop(busy);
+    let freed = t.elapsed();
+    let mut written = 0;
+    for n in notes {
+        match n.await.unwrap() {
+            (200, None, _) => written += 1,
+            (503, Some(after), at) => assert!(after == "5" && at < freed, "{after} {at:?}"),
+            other => panic!("{other:?}"),
+        }
+    }
+    // One has its turn and 24 of 64 may wait.
+    assert_eq!(written, 25);
+    assert_eq!(api.rows("SELECT (SELECT COUNT(*) FROM notes) AS n, (SELECT COUNT(*) FROM idempotency WHERE key LIKE 'key-%') AS k"), [json!({ "n": 25, "k": 26 })]);
+    drop(server);
+    Arc::into_inner(api).unwrap().stop().await;
 }
 
 // ---- clients that go away, and limits ---------------------------------------------------------------------------------------------------

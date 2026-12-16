@@ -233,7 +233,7 @@ impl App {
         Ctx {
             db: Rc::new(db), config: self.config.read().clone(), secrets: self.secrets.read().clone(), flags: self.flags.read().clone(),
             policy: c.policy, governance: c.governance, repo: c.repo, repo_root: c.repo_root, app: self.clone(),
-            memo: Rc::default(), fixed_now: None, staged: None, deferred: None,
+            started_over: false, memo: Rc::default(), fixed_now: None, staged: None, deferred: None,
         }
     }
 }
@@ -287,6 +287,8 @@ pub struct Ctx {
     pub repo: Option<Arc<RepoContent>>,
     pub repo_root: Arc<str>,
     pub app: Arc<App>,
+    /// The request ran on a reader first, and its limits are charged.
+    pub started_over: bool,
     /// Values kept for this request only: the counterpart of `WeakMap<Ctx, T>`.
     pub memo: Rc<Memo>,
     fixed_now: Option<Ms>,
@@ -297,6 +299,11 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    /// The connection, for another context. None while a clone of this one lives.
+    pub fn into_db(self) -> Option<Db> {
+        let Ctx { db, .. } = self;
+        Rc::into_inner(db)
+    }
     /// `snapshotContext(ctx)`: one instant for status, lease cutoffs and time-dependent public profiles.
     pub fn at_one_instant(&self) -> Ctx {
         Ctx { fixed_now: Some(self.now()), memo: Rc::default(), ..self.clone() }
@@ -362,6 +369,9 @@ impl Ctx {
     pub fn staged(&self) -> Ctx {
         let content = self.app.content.read().clone();
         Ctx { staged: Some(Rc::new(RefCell::new(content))), ..self.clone() }
+    }
+    pub fn is_staged(&self) -> bool {
+        self.staged.is_some()
     }
     /// The staged content, or the content in force.
     pub fn content(&self) -> Content {

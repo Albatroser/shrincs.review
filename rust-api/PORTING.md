@@ -85,6 +85,9 @@ One Rust module per TypeScript file of `api/src`, with the same name; functions 
 | `http_boundary` | `TaskRequest`, `Reply`, body limits, headers, path decoding |
 | `mutation_boundary` | Roles, CSRF, idempotency, for every `mutation(...)` route |
 | `db` | Queries, `row!`, `Args` for `IN (...)`, `tx` |
+| `turns` | Who writes next: three classes of writes take turns, each with a bounded queue (503 above it) |
+| `links` | The answered tasks, kept for the writer and corrected row by row. Debug builds compare them with the tables |
+| `prepared` | Builds the knowledge atlas on a reader before somebody needs it on the writer |
 | `js` | JavaScript semantics: `stringify`, `parse`, `iso`, `parse_date`, `len`, `slice`, `trim`, `regex`, `num` |
 | `util` | `ApiError`, `Error`, `Res`, `canonical`, `sha256`, `aliased` |
 | `checker/*` | The parts of `checker/src` the API uses |
@@ -95,7 +98,7 @@ One Rust module per TypeScript file of `api/src`, with the same name; functions 
 **Choices that affect every part**
 
 - **Handlers are plain synchronous functions.** `Ctx` holds the connection. There is one writer; a request of `Lane::Write` holds it from start to end, so everything between two outbound calls is atomic, as between two `await`s in TypeScript.
-- **Choose the lane by what the code can write.** Authenticating can apply an exception, and `throughput` can write an audit entry. `probation` only reads. In the replay a `Lane::Read` route runs with `query_only`, so a wrong choice fails with "attempt to write a readonly database".
+- **Choose the lane by what the code can write.** Authenticating can apply an exception; `throughput` can write an audit entry. `probation` only reads. A read that writes only in rare cases is `Lane::Try`: it runs on a reader and starts over on the writer when it tries to write. Call `ctx.db.about_to_write()?` before changing something in memory that goes with a write, as `sweep` does. In the replay a `Lane::Read` route runs with `query_only`, so a wrong choice fails with "attempt to write a readonly database".
 - **Outbound calls go through `ctx.call(dep, function, args)`,** with the names the trace uses. The writer is released during the call. A call inside `tx` is an error. `ctx.tell` is for `autoReview.log`, which is allowed there. `CallError::Pending` means that no answer came.
 - **Content is replaced, not changed.** Load it through `ctx.app.loader`, and put it in force with `ctx.replace_content(...)`, which returns a context with the new content. Shadow `ctx` with it. A caller that goes on after an import takes `ctx.current()`.
 - **Half of an emoji.** JavaScript strings can hold half of a surrogate pair: a cut leaves one, and `"\ud83d"` is valid JSON. `src/js.rs` ("halves of characters") says how Rust strings hold them. A text takes that form where bytes come in and loses it where they go out, so most code needs nothing. Do this: read bytes with `js::from_utf8`, not `String::from_utf8_lossy`. Send a string with `js::Utf8` or `Reply`, not `into_bytes`. Count with `js::len`, `js::points` (`[...s].length`) and `js::byte_len` (`Buffer.byteLength`). Use `db::Params`, `db::params_from_iter` and `db::Row`, not those of rusqlite. Give `js::to_utf8(s)` to a crate that makes bytes or a URL of it.
@@ -343,7 +346,9 @@ Behavior that is not copied. Only some of the steps that cannot be replayed show
 - **Authors that are no whole number** count as nobody. The schema refuses them.
 - **Model names that are not ASCII:** `text::locale_cmp` knows the order of ASCII only. `GET /guardrails` shows model labels, which are ASCII.
 - **YAML errors:** `validate_draft` and the loader refuse what TypeScript refuses, but libyaml words most errors in its own way. A repeated key, 84% of the errors in damaged real records, reads the same unless its value is empty. In all, 1 of 5 malformed drafts gets another text after "invalid YAML:"; rule and verdict are the same.
-- **Where MCP searches run:** TypeScript answers 13 tools on a read worker, with an SQLite FTS5 index on disk. Rust answers them on a reading connection when the call has no token, with two indexes in memory (some 150 MB for 65,000 records, 500 MB while they are built), and holds the writer otherwise. The first call after an import builds the corpus (1 s) and, for a search, the index (1.5 s): part 11 should build both before new content goes live.
+- **Where MCP searches run:** TypeScript answers 13 tools on a read worker, with an SQLite FTS5 index on disk. Rust answers them on a reading connection, with two indexes in memory (some 150 MB for 65,000 records, 500 MB while they are built), and holds the writer otherwise. The first call after an import builds the corpus (1 s) and, for a search, the index (1.5 s): part 11 should build both before new content goes live.
+- **Too many writes:** a write that finds its queue full, or waits 20 s for its turn, gets `503 unavailable: writes-overloaded` with `Retry-After: 5` and has done nothing. TypeScript lets every request wait.
+- **One commit per lease command and event:** the idempotency or delivery row, the work and the stored answer are committed together where nobody outside is called. When the process dies in between, nothing is left; in TypeScript the key then answers `mutation-outcome-unknown`.
 - **IDs outside ASCII** in the targets of a record sort differently in digest shards. The schema allows none.
 - **Stored times that are no date** (`2026-13-01` in `review_history`, text in `outage_grace:`) make TypeScript throw in some functions. Rust goes on without them. The schema and the API write none.
 - **Memory in the live status:** Rust has no JavaScript heap. Both heap values are the anonymous resident memory.

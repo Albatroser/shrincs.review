@@ -390,8 +390,8 @@ impl LiveOverlay {
 struct AnsweredMemo {
     repo: Option<Arc<RepoContent>>,
     stamp: String,
-    answered: IndexSet<String>,
-    in_review: IndexSet<String>,
+    answered: Arc<IndexSet<String>>,
+    in_review: Arc<IndexSet<String>>,
 }
 
 /// `answered_or_pending_task_ids`, kept while the counts of submissions and pull requests stay the same.
@@ -449,7 +449,7 @@ fn live_overlay(ctx: &Ctx, index: &StaticOpenTaskIndex) -> Res<LiveOverlay> {
 
     // Build exact duplicate-question sibling index over active, reserved, and in-review strict tasks.
     let mut live_duplicates: HashMap<String, QuestionMatchIndex> = HashMap::new();
-    let busy: IndexSet<&String> = holders.keys().chain(reservations.keys()).chain(&answered.in_review).filter(|id| !answered.answered.contains(*id)).collect();
+    let busy: IndexSet<&String> = holders.keys().chain(reservations.keys()).chain(answered.in_review.iter()).filter(|id| !answered.answered.contains(*id)).collect();
     for item in busy.into_iter().filter_map(|id| index.get(id)).filter(|i| strict_kinds.contains(&i.row.kind) && !i.dup_texts.is_empty()) {
         live_duplicates.entry(item.row.kind.clone()).or_insert_with(|| QuestionMatchIndex::new(&ctx.policy)).add(&item.row.id, &item.dup_texts, &QuestionScope::of_row(&item.row));
     }

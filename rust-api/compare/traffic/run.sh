@@ -1,5 +1,6 @@
 #!/bin/bash
 # One server, one database copy, one traffic run.   run.sh ts|rust SCALE SECONDS SYNC_AT NAME
+# The database: ../reads-db.ts, then grow.ts for the size of production, then sessions.ts (again when the copy is older than 30 minutes).
 # Needs BUN, WORK (base.db, tars/, results go there), TREE (content at the start), RUST_BIN. CPUs 0-7 serve, 8-11 drive.
 set -u
 sha() { curl -s -H 'x-forwarded-for: 10.200.0.2' "http://127.0.0.1:18181/api/v1/status/live" | python3 -I -c 'import json,re,sys; m=re.search(r"\"latest_sha\": ?\"([0-9a-f]+)", sys.stdin.read()); print(m.group(1) if m else "none")'; }
@@ -15,6 +16,7 @@ for _ in $(seq 600); do curl -sf -o /dev/null http://127.0.0.1:18181/healthz && 
 echo "$name: ready after $(( ($(date +%s%N) - t) / 1000000 )) ms"
 # Let the first sync of the same content finish, and the caches fill.
 for _ in $(seq 240); do grep -q tarball "$w/github.log" && [ "$(sha)" = "$A" ] && break; sleep 0.5; done; sleep 10
-taskset -c 8-11 "$BUN" "$here/drive.ts" 18181 "$WORK/base.db" "$scale" "$secs" "$sync" 18180 "$B" $s "$w/out.json" 2>&1
+# Bun keeps at most 256 requests open otherwise, and those that wait in the client count as slow.
+BUN_CONFIG_MAX_HTTP_REQUESTS=4000 taskset -c 8-11 "$BUN" "$here/drive.ts" 18181 "$WORK/base.db" "$scale" "$secs" "$sync" 18180 "$B" $s "$w/out.json" 2>&1
 echo "content now: $(sha | cut -c1-4)..."; grep VmHWM /proc/$s/status; echo "audit chain: $(curl -s -H 'x-forwarded-for: 10.200.0.1' http://127.0.0.1:18181/api/v1/audit/verify | cut -c1-160)"
 kill $s; wait $s 2>/dev/null; echo "exit $?"; grep -cE "ALERT|rror" "$w/server.log"

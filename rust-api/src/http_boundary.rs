@@ -111,11 +111,33 @@ fn internal() -> ApiError {
     ApiError::new(Category::Unavailable, "internal-error")
 }
 
+thread_local! {
+    /// This thread answers a request that starts over on the writer when it tries to write (`Lane::Try`): that failure is none.
+    static TRYING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub struct Trying;
+impl Trying {
+    pub fn new() -> Trying {
+        TRYING.set(true);
+        Trying
+    }
+}
+impl Drop for Trying {
+    fn drop(&mut self) {
+        TRYING.set(false);
+    }
+}
+
 /// `attemptSync`: inside it, an unexpected error has already become `unavailable: internal-error`. Use it where the
 /// TypeScript looks at the `ApiError` of a step (the mutation runner, MCP).
 pub fn attempt<T>(r: Res<T>) -> Res<T> {
     r.map_err(|e| match e {
-        Error::Internal(text) => { eprintln!("http.unexpected_failure {text}"); internal().into() }
+        Error::Internal(text) => {
+            if !(TRYING.get() && text.contains("attempt to write a readonly database")) {
+                eprintln!("http.unexpected_failure {text}");
+            }
+            internal().into()
+        }
         e => e,
     })
 }

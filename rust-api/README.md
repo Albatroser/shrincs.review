@@ -8,26 +8,26 @@ A port of the whole Task API (`api/` and the parts of `checker/` it uses) at com
 |---|---|
 | The TypeScript API's own tests, recorded and replayed | 11,711 of 11,759 steps equal, 0 wrong, 48 cannot be replayed |
 | Five content versions imported in turn, and a heavily edited one, from an empty and from an older database | every row of every table equal, with the ledger and audit hashes |
-| A restored production backup with production's content (checked at the earlier commit `2e1720d27` only) | the same points for all 505 people; only lease times after the simulated downtime differ, because the two servers started 30 s apart |
+| A restored production backup with production's content, on 2026-12-16 | the same points for all 511 people; only lease times after the simulated downtime differ, because the two servers started 32 s apart |
 
 The recordings are not in the repository. PORTING.md says how to make them.
 
 ## Speed
 
-Measured at the earlier commit `2e1720d27`. Mock agents at 5 times the busiest recorded minute of reads, with an assumed share of writes and a content update in the middle. One of two runs, on a 12-core desktop, 8 cores for the server:
+Mock agents on a separate server of production's size (8 ARM cores, 32 GB), on a production backup restored on 2026-12-16, 90 s per run. Reads follow the busiest recorded minute; the share of writes is an assumption. TypeScript is release `be221d0fb8`. At 5 times the load most of its requests timed out after 60 s.
 
-| | TypeScript | Rust |
-|---|---|---|
-| Median | 79 ms | 1.6 ms |
-| 99th percentile | 4.1 s | 2.2 s |
-| Slowest | 9.9 s | 4.4 s |
-| Peak memory | 4.9 GB | 3.0 GB |
+| | TypeScript, busiest minute | Rust, busiest minute | Rust, 5 times that |
+|---|---|---|---|
+| Median | 10.2 s | 0.7 ms | 0.7 ms |
+| 99th percentile | 49 s | 0.44 s | 0.20 s |
+| Slowest | 60 s | 1.3 s | 1.5 s |
+| Peak memory | 6.9 GB | 2.6 GB | 2.7 GB |
 
-Rust is slower at building the full snapshot: 3.1 s against 2.0 s on production's data.
+No content import ran during these runs. Rust is slower at building the full snapshot: 3.7 s against 2.7 s.
 
 ## Before it could replace anything
 
-- **Overload:** at 10 times the busiest minute both versions fall far behind. Writes queue for the one writer until reads wait too, and lease checks and `/me` queue there as well. A fix is written and being checked; it is not in this branch yet.
+- **Imports hold the writer:** writes waited 4 to 13 s during a content import. Otherwise, on a generated database of production's size, at 5 times the busiest minute heartbeats and next-task answer in about 1 s or less (99th percentile), and at 10 times in 2.6 s.
 - **Outside services:** the GitHub, Lambda and auto-review clients only ever ran against fake servers.
 - **Review:** no person has reviewed the code.
 

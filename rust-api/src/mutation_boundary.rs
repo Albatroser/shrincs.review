@@ -98,8 +98,8 @@ fn reply((status, text, retry_after): (u16, String, Option<f64>)) -> Reply {
     match retry_after { Some(s) => r.header("retry-after", js::number_text(s)), None => r }
 }
 
-/// Runs `command` once per (identity, Idempotency-Key).
-pub fn mutate(ctx: &Ctx, c: &TaskRequest, access: Access, command: Command) -> Res<Reply> {
+/// Runs `command` once per (identity, Idempotency-Key). `calls_nobody`: it never gives the writer back for an outbound call.
+pub fn mutate(ctx: &Ctx, c: &TaskRequest, access: Access, command: Command, calls_nobody: bool) -> Res<Reply> {
     let a = http::attempt(app::require_auth(ctx, c))?;
     let raw = http::read_body(c, PUBLIC_BODY_LIMIT)?;
     let body = http::parse_json_object(&raw)?;
@@ -145,27 +145,32 @@ pub fn mutate(ctx: &Ctx, c: &TaskRequest, access: Access, command: Command) -> R
         return replay(r);
     }
     http::attempt(authorize(ctx, c, &a, access))?;
-    // The 503 can be replayed on rollback. Only this request can replace its reservation.
-    let pending = js::stringify(&json!({ "error": "unavailable", "reason": "mutation-outcome-unknown", "request_id": c.request_id }));
-    // Fence other connections and restarts before the first provider call.
-    let previous = ctx.db.tx(|| {
-        if let Some(r) = stored()? {
-            return Ok(Some(r));
+    let reserve_and_run = || -> Res<Reply> {
+        // The 503 can be replayed on rollback. Only this request can replace its reservation.
+        let pending = js::stringify(&json!({ "error": "unavailable", "reason": "mutation-outcome-unknown", "request_id": c.request_id }));
+        // Fence other connections and restarts before the first provider call.
+        let previous = ctx.db.tx(|| {
+            if let Some(r) = stored()? {
+                return Ok(Some(r));
+            }
+            ctx.db.run(
+                "INSERT OR REPLACE INTO idempotency (identity, key, input_hash, status, body, at) VALUES (?, ?, ?, 503, ?, ?)",
+                params![identity, key, input_hash, pending, ctx.now_iso()],
+            )?;
+            Ok(None)
+        })?;
+        if let Some(r) = previous {
+            return replay(r);
         }
-        ctx.db.run(
-            "INSERT OR REPLACE INTO idempotency (identity, key, input_hash, status, body, at) VALUES (?, ?, ?, 503, ?, ?)",
-            params![identity, key, input_hash, pending, ctx.now_iso()],
-        )?;
-        Ok(None)
-    })?;
-    if let Some(r) = previous {
-        return replay(r);
-    }
-    let flight = Arc::new(InFlight { input_hash: input_hash.clone(), done: Mutex::default(), ready: Condvar::new() });
-    claims.lock().insert(claim.clone(), flight.clone());
-    let owner = Owner { claims: &claims, claim, flight };
-    let out = owner.finish(run(ctx, c, &a, &body, command, (&identity, &key, &pending)));
-    out.map(reply)
+        let flight = Arc::new(InFlight { input_hash: input_hash.clone(), done: Mutex::default(), ready: Condvar::new() });
+        claims.lock().insert(claim.clone(), flight.clone());
+        let owner = Owner { claims: &claims, claim, flight };
+        let out = owner.finish(run(ctx, c, &a, &body, command, (&identity, &key, &pending)));
+        out.map(reply)
+    };
+    // Such a command calls nobody outside, so nobody has to be fenced off before a call: the reservation, the work and the answer are
+    // written together. An end of the process in between leaves nothing, and the request can be sent again.
+    if calls_nobody { ctx.db.at_once(reserve_and_run)? } else { reserve_and_run() }
 }
 
 fn run(ctx: &Ctx, c: &TaskRequest, a: &Auth, body: &Object, command: Command, (identity, key, pending): (&str, &str, &str)) -> Outcome {

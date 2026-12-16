@@ -49,11 +49,11 @@ pub const CALLS: &[Call] = &[
     }),
     ("tasks.answeredOrPendingTaskIds", |ctx, _| {
         let s = tasks::answered_or_pending_task_ids(ctx)?;
-        Ok(json!({ "answered": set(s.answered), "pending": set(s.pending) }))
+        Ok(json!({ "answered": set(s.answered.iter().cloned()), "pending": set(s.pending.iter().cloned()) }))
     }),
     ("tasks.withheldSets", |ctx, _| {
         let s = tasks::withheld_sets(ctx, tasks::answered_or_pending_task_ids(ctx)?)?;
-        Ok(json!({ "answered": set(s.answered), "inReview": set(s.in_review), "held": set(s.held), "reserved": set(s.reserved) }))
+        Ok(json!({ "answered": set(s.answered.iter().cloned()), "inReview": set(s.in_review.iter().cloned()), "held": set(s.held), "reserved": set(s.reserved) }))
     }),
     // The test may give only `id` and `kind`; TypeScript then reads the row itself.
     ("tasks.withheld", |ctx, a| {

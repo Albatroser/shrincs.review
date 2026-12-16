@@ -17,7 +17,7 @@ use regex::Regex;
 use reqwest::{Method, Response, header};
 use serde_json::{Value, json};
 use std::{
-    fs, io::Write as _, os::unix::fs::{DirBuilderExt, MetadataExt, symlink}, path::{Path, PathBuf}, process::Stdio, sync::{Arc, LazyLock}, time::{Duration, SystemTime},
+    fs, io::Write as _, os::unix::fs::{DirBuilderExt, MetadataExt, symlink}, path::{Path, PathBuf}, process::Stdio, sync::{Arc, LazyLock, OnceLock}, time::{Duration, SystemTime},
 };
 use tokio::{io::AsyncReadExt, sync::mpsc, task::{AbortHandle, spawn_blocking}, time::Instant};
 
@@ -385,6 +385,8 @@ pub struct ContentSync {
     opts: ContentSyncOptions,
     stop: Stop,
     state: Mutex<State>,
+    /// Called when new content has come into force and the writer is free again.
+    pub imported: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 /// Resident set in MiB, logged at each step of an import to show which step adds memory.
@@ -409,7 +411,7 @@ const CANCELLED: &str = "content sync cancelled";
 impl ContentSync {
     pub fn new(app: Arc<App>, writer: Shared, opts: ContentSyncOptions) -> Arc<ContentSync> {
         let state = State { sha: opts.sha.clone(), date: opts.date.clone(), ..State::default() };
-        Arc::new(ContentSync { app, writer, opts, stop: Stop::default(), state: Mutex::new(state) })
+        Arc::new(ContentSync { app, writer, opts, stop: Stop::default(), state: Mutex::new(state), imported: OnceLock::new() })
     }
     pub fn current_sha(&self) -> Option<String> {
         self.state.lock().sha.clone()
@@ -595,6 +597,9 @@ impl ContentSync {
         let this = self.clone();
         let commit = target.clone();
         let Some(result) = ok!(blocking(move || this.import_and_swap(verified, &commit)).await) else { return Err(Cancelled) };
+        if let Some(tell) = self.imported.get() {
+            tell();
+        }
         let mut line = json!({
             "msg": "content-sync.imported", "sha": target.sha, "duration_ms": started.elapsed().as_millis() as u64,
             "memory_mib": { "before": { "rss": before }, "loaded": { "rss": loaded }, "imported": { "rss": resident_mib() } },
